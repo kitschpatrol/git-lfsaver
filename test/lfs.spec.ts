@@ -170,12 +170,4 @@ describe('authentication', () => {
 		)
 		expect(response.status).toBe(401)
 	})
-
-	it('requires authentication on the verify endpoint', async () => {
-		const response = await post('/kitschpatrol/repo/objects/verify', {
-			oid: validOid,
-			size: 1,
-		})
-		expect(response.status).toBe(401)
-	})
 })

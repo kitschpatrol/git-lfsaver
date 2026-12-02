@@ -6,7 +6,6 @@ import { createExecutionContext, waitOnExecutionContext } from 'cloudflare:test'
 import { env } from 'cloudflare:workers'
 import { exportJWK, generateKeyPair, importJWK, SignJWT } from 'jose'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { z } from 'zod'
 import type {
 	GitLfsBatchResponse,
 	GitLfsBatchResponseErrorObject,
@@ -413,7 +412,7 @@ describe('download batch', () => {
 })
 
 describe('upload batch', () => {
-	it('signs an upload URL with the size constrained and a verify action', async () => {
+	it('signs an upload URL with the size and checksum constrained', async () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(oidA, 404)
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
@@ -437,9 +436,6 @@ describe('upload batch', () => {
 		expect(url.searchParams.get('X-Amz-Credential')?.startsWith(`${readWriteKeyId}/`)).toBe(true)
 		// The client must send the signed checksum header verbatim
 		expect(Object.keys(upload.header ?? {})).toEqual(['x-amz-checksum-sha256'])
-		expect(object.actions?.verify?.href).toBe(
-			'https://example.com/kitschpatrol/repo/objects/verify',
-		)
 	})
 
 	it('re-encodes the hex OID as the base64 checksum the client must send', async () => {
@@ -460,19 +456,17 @@ describe('upload batch', () => {
 		})
 	})
 
-	it('leaves upload objects unauthenticated so clients send credentials to verify', async () => {
+	it('returns only an upload action, marked authenticated', async () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(oidA, 404)
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
 		const object = getSuccessObject(await parseBatchResponse(response))
 
-		// The git-lfs client sends no credentials to any action of an object
-		// marked authenticated, and the verify endpoint rejects bare requests
-		expect(object.authenticated).toBe(false)
-		// The caller's credential is not handed back for the client to replay
-		expect(object.actions?.verify).toEqual({
-			href: 'https://example.com/kitschpatrol/repo/objects/verify',
-		})
+		// The presigned URL carries its own authorization, so the client must
+		// send it without credentials. There is no verify action: the signed
+		// upload already proves what was stored
+		expect(object.authenticated).toBe(true)
+		expect(Object.keys(object.actions ?? {})).toEqual(['upload'])
 	})
 
 	it('omits actions for objects already stored with a matching size', async () => {
@@ -504,52 +498,6 @@ describe('upload batch', () => {
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
 		const body = await parseBatchResponse(response)
 		expect(getErrorObject(body, oidA).error.code).toBe(502)
-	})
-})
-
-describe('verify endpoint', () => {
-	it('confirms objects stored with the expected size', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 200, 8)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(200)
-	})
-
-	it('returns 404 when the uploaded object is missing', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 404)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(404)
-	})
-
-	it('returns 422 when the stored size differs', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 200, 4)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(422)
-		const body = z.object({ message: z.string() }).parse(await response.json())
-		expect(body.message).toContain('stored size 4')
-	})
-
-	it('asks for credentials when verify is sent without them', async () => {
-		// Empty headers omit the default PAT Authorization header. git-lfs
-		// sends its first verify bare and retries with credentials on this 401
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 }, {})
-		expect(response.status).toBe(401)
-		expect(response.headers.get('LFS-Authenticate')).toBe('Basic realm="Git LFS"')
-	})
-
-	it('requires push permission to verify', async () => {
-		mockGitHubRepository({ pull: true, push: false })
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(403)
-	})
-
-	it('returns 502 instead of "not found" when storage errors', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 500)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(502)
 	})
 })
 
@@ -678,21 +626,6 @@ describe('self-issued token authentication', () => {
 		}
 
 		expect(new URL(upload.href).pathname).toBe(`/${selfIssuedStoragePrefix}/${oidA}`)
-		// The verify action must use the single-segment URL shape too
-		expect(object.actions?.verify?.href).toBe(
-			`https://example.com/${selfIssuedRepositoryName}/objects/verify`,
-		)
-	})
-
-	it('verifies uploads with a push token', async () => {
-		mockObjectHead(oidA, 200, 8, selfIssuedStoragePrefix)
-		const token = await signSelfIssuedToken()
-		const response = await post(
-			`/${selfIssuedRepositoryName}/objects/verify`,
-			{ oid: oidA, size: 8 },
-			oidcAuthHeader(token),
-		)
-		expect(response.status).toBe(200)
 	})
 
 	it('denies uploads with a pull-only token', async () => {
@@ -1043,11 +976,8 @@ describe('explicit provider host paths', () => {
 		}
 
 		// Storage resolves to the same provider-namespaced prefix as the
-		// two-segment form, and the verify URL echoes the explicit host shape
+		// two-segment form
 		expect(new URL(upload.href).pathname).toBe(`/github.com/${repositoryId}/${oidA}`)
-		expect(object.actions?.verify?.href).toBe(
-			'https://example.com/github.com/kitschpatrol/repo/objects/verify',
-		)
 	})
 
 	it('matches the host case-insensitively', async () => {

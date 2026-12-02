@@ -11,11 +11,7 @@ import type {
 	GitLfsBatchResponseErrorObject,
 	GitLfsBatchResponseObject,
 } from './schemas'
-import {
-	gitLfsBatchRequestSchema,
-	gitLfsBatchResponseSchema,
-	gitLfsVerifyRequestSchema,
-} from './schemas'
+import { gitLfsBatchRequestSchema, gitLfsBatchResponseSchema } from './schemas'
 import {
 	selfIssuedGitHubGrantClaimsSchema,
 	selfIssuedTokenClaimsSchema,
@@ -43,7 +39,6 @@ type ObjectContext = {
 	readOnlyClient: AwsClient
 	readWriteClient: AwsClient
 	storagePrefix: string
-	verifyUrl: string
 }
 
 const mime = 'application/vnd.git-lfs+json'
@@ -80,8 +75,6 @@ async function getSelfIssuedPublicKey(publicKey: string): Promise<CryptoKey | Ui
 // eslint-disable-next-line no-control-regex
 const controlCharacterRegex = /[\u{0}-\u{1F}\u{7F}]/v
 
-const batchPathSuffixRegex = /\/objects\/batch$/v
-
 // Storage keys are namespaced per provider (`github.com/<id>/…`,
 // `self/<name>/…`) so future forges can never collide with existing prefixes
 const githubStoragePrefix = 'github.com'
@@ -100,7 +93,7 @@ type CachedAuthorization = {
 
 // Short-lived per-isolate cache of GitHub authorization results, keyed by a
 // hash of the credential (the credential itself is never stored). Cuts the
-// GitHub API round-trip on repeated batches and per-object verify calls. The
+// GitHub API round-trip on repeated batches. The
 // tradeoff: a revoked token or changed permission can linger for up to the TTL.
 const authorizationCache = new Map<string, CachedAuthorization>()
 const authorizationCacheTtl = 5 * 60 * 1000
@@ -174,17 +167,11 @@ export default {
 		}
 
 		const pathParts = url.pathname.split('/')
-		const isBatch = url.pathname.endsWith('/objects/batch')
-		const isVerify = url.pathname.endsWith('/objects/verify')
-		if ((isBatch || isVerify) && pathParts.length >= 4 && pathParts.length <= 6) {
+		if (url.pathname.endsWith('/objects/batch') && pathParts.length >= 4 && pathParts.length <= 6) {
 			const parsed = parseRepositoryAddress(pathParts, url.pathname, env, requestId)
-			if ('errorResponse' in parsed) {
-				return parsed.errorResponse
-			}
-
-			return isBatch
-				? handleBatch(request, env, parsed.address, requestId)
-				: handleVerify(request, env, parsed.address, requestId)
+			return 'errorResponse' in parsed
+				? parsed.errorResponse
+				: handleBatch(request, env, parsed.address, requestId)
 		}
 
 		return lfsErrorResponse('Not found.', requestId, 404)
@@ -192,8 +179,8 @@ export default {
 } satisfies ExportedHandler<Env>
 
 /**
- * Repos are addressed by the path segments before `/objects/<batch|verify>`,
- * and the segment count selects the provider:
+ * Repos are addressed by the path segments before `/objects/batch`, and the
+ * segment count selects the provider:
  *
  * - `/<repo-name>` — self-issued (non-GitHub) repos
  * - `/<owner>/<repo>` — GitHub (the default provider)
@@ -424,12 +411,6 @@ async function handleBatch(
 		env,
 		...createS3Clients(env),
 		storagePrefix: authorization.storagePrefix,
-		// Echo the request's own path shape (default, explicit-host, or
-		// self-issued) so the client verifies against the URL form it already uses
-		verifyUrl: new URL(
-			new URL(request.url).pathname.replace(batchPathSuffixRegex, '/objects/verify'),
-			request.url,
-		).href,
 	}
 
 	const response: GitLfsBatchResponse = {
@@ -456,70 +437,6 @@ async function handleBatch(
 		},
 		status: 200,
 	})
-}
-
-async function handleVerify(
-	request: Request,
-	env: Env,
-	address: RepositoryAddress,
-	requestId: string,
-): Promise<Response> {
-	// Read and validate the request
-	const bodyResult = await readJsonBody(request, requestId)
-	if ('errorResponse' in bodyResult) {
-		return bodyResult.errorResponse
-	}
-
-	const result = gitLfsVerifyRequestSchema.safeParse(bodyResult.raw)
-	if (!result.success) {
-		return lfsErrorResponse(z.prettifyError(result.error), requestId, 422)
-	}
-
-	// Verification happens right after upload, so require the same permission
-	const authorization = await authorizeRequest(request, env, address, 'upload', requestId)
-	if ('errorResponse' in authorization) {
-		return authorization.errorResponse
-	}
-
-	const { oid, size } = result.data
-	const { readOnlyClient } = createS3Clients(env)
-	const headResponse = await readOnlyClient.fetch(
-		getObjectUrl(env, authorization.storagePrefix, oid),
-		{ method: 'HEAD' },
-	)
-
-	if (headResponse.status !== 200 && headResponse.status !== 404) {
-		return lfsErrorResponse(
-			`Storage returned HTTP ${headResponse.status} while verifying object "${oid}". Try again later.`,
-			requestId,
-			502,
-		)
-	}
-
-	if (headResponse.status !== 200) {
-		return lfsErrorResponse(
-			`Object "${oid}" was not found in storage. The upload may have failed, try pushing again.`,
-			requestId,
-			404,
-		)
-	}
-
-	const storedSize = Number(headResponse.headers.get('content-length'))
-	if (storedSize !== size) {
-		return lfsErrorResponse(
-			`Object "${oid}" has stored size ${storedSize}, expected ${size}. Try pushing again.`,
-			requestId,
-			422,
-		)
-	}
-
-	return Response.json(
-		{ message: 'Object verified.', request_id: requestId },
-		{
-			headers: { 'Content-Type': mime },
-			status: 200,
-		},
-	)
 }
 
 async function authorizeRequest(
@@ -1101,7 +1018,7 @@ async function processObject(
 	operation: 'download' | 'upload',
 	context: ObjectContext,
 ): Promise<GitLfsBatchResponseErrorObject | GitLfsBatchResponseObject> {
-	const { env, readOnlyClient, readWriteClient, storagePrefix, verifyUrl } = context
+	const { env, readOnlyClient, readWriteClient, storagePrefix } = context
 
 	// Uploads only: objects already in storage must stay downloadable even if
 	// MAX_UPLOAD_FILE_SIZE is later lowered beneath their size
@@ -1179,6 +1096,10 @@ async function processObject(
 		checksumSha256,
 		contentLength: size,
 	})
+	// The spec's optional verify action is deliberately absent: the signed
+	// content-length and checksum mean storage only answers the PUT with a 200
+	// once exactly the expected bytes are stored, so a verify request could
+	// only re-check what the upload already proved
 	return {
 		actions: {
 			upload: {
@@ -1187,18 +1108,8 @@ async function processObject(
 				header: { 'x-amz-checksum-sha256': checksumSha256 },
 				href: signedUrl,
 			},
-			verify: {
-				href: verifyUrl,
-			},
 		},
-		// Not pre-authenticated: git-lfs sends no credentials to any action of
-		// an object marked authenticated, and the verify endpoint requires them.
-		// The presigned upload still goes out bare, since clients look up
-		// credentials per URL and have none for the storage host — unless
-		// lfs.access is forced on in their git config, which breaks uploads.
-		// Returning the caller's credential in the verify action instead would
-		// expose it in GIT_CURL_VERBOSE traces, which include response bodies
-		authenticated: false,
+		authenticated: true,
 		oid,
 		size,
 	} satisfies GitLfsBatchResponseObject

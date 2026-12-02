@@ -276,13 +276,14 @@ The holder uses the repo's normal `.lfsconfig` (the same owner-qualified URL as 
 
 ### Alternate storage providers
 
-Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs and virtual-hosted-style addressing (`https://<bucket>.<endpoint>/…`) should work by pointing `S3_ENDPOINT` at it — though only R2 is tested. Providers that require path-style addressing or an explicit signing region would need small changes. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-checksum-sha256` header, as R2 does — on providers that ignore it, uploads are still size-capped but not hash-pinned.
+Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs and virtual-hosted-style addressing (`https://<bucket>.<endpoint>/…`) should work by pointing `S3_ENDPOINT` at it — though only R2 is tested. Providers that require path-style addressing or an explicit signing region would need small changes. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-checksum-sha256` header, as R2 does — on providers that ignore it, uploads are still held to their exact declared size but not hash-pinned, and since there is [no separate verification step](#limits), a corrupted upload would only be caught when a client downloads the object and checks its hash.
 
 ## Limits
 
 - Uploads up to `MAX_UPLOAD_FILE_SIZE` (default just under 5 GB, R2's single-PUT ceiling). Multipart uploads for larger objects are not supported.
 - Batches up to 100 objects (the git-lfs client default). Each object costs one R2 subrequest, so the Workers paid plan's subrequest limit is recommended over the free plan's 50.
 - File locking is not supported.
+- Post-upload verification (the LFS spec's optional [`verify` action](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification)) is not supported, because it would be redundant: every upload URL is signed for one exact size and SHA-256 checksum, so storage rejects anything else, and an upload that succeeds is already verified.
 
 ## Price Comparison
 
