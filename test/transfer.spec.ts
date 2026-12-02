@@ -586,7 +586,7 @@ describe('upload batch', () => {
 	})
 })
 
-describe('storage bucket URL', () => {
+describe('storage configuration', () => {
 	const batchPath = '/kitschpatrol/repo/objects/batch'
 	const downloadBody = { objects: [{ oid: oidA, size: 8 }], operation: 'download' }
 
@@ -641,6 +641,51 @@ describe('storage bucket URL', () => {
 		expect(response.status).toBe(500)
 		const body = z.object({ message: z.string() }).parse(await response.json())
 		expect(body.message).toContain('S3_BUCKET_URL')
+	})
+
+	it.each([
+		'S3_READ_KEY_ID',
+		'S3_READ_SECRET_KEY',
+		'S3_READ_WRITE_KEY_ID',
+		'S3_READ_WRITE_SECRET_KEY',
+	] as const)('returns 500 naming %s when it is unset', async (secretName) => {
+		mockGitHubRepository({ pull: true, push: false })
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			[secretName]: undefined,
+		})
+		expect(response.status).toBe(500)
+		expect(response.headers.get('Content-Type')).toContain(mime)
+		const body = z.object({ message: z.string() }).parse(await response.json())
+		expect(body.message).toContain(secretName)
+	})
+
+	it('returns 500 when a storage key secret is empty', async () => {
+		// An empty key can still sign a request, which storage would only
+		// reject later as an unexplained per-object failure
+		mockGitHubRepository({ pull: true, push: false })
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			S3_READ_SECRET_KEY: '',
+		})
+		expect(response.status).toBe(500)
+		const body = z.object({ message: z.string() }).parse(await response.json())
+		expect(body.message).toContain('S3_READ_SECRET_KEY')
+	})
+
+	it('names only the storage key secrets that are missing', async () => {
+		mockGitHubRepository({ pull: true, push: false })
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			S3_READ_KEY_ID: undefined,
+			S3_READ_WRITE_SECRET_KEY: undefined,
+		})
+		expect(response.status).toBe(500)
+		const body = z.object({ message: z.string() }).parse(await response.json())
+		expect(body.message).toContain('S3_READ_KEY_ID')
+		expect(body.message).toContain('S3_READ_WRITE_SECRET_KEY')
+		expect(body.message).not.toContain('S3_READ_SECRET_KEY')
+		expect(body.message).not.toContain('S3_READ_WRITE_KEY_ID')
 	})
 })
 

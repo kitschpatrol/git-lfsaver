@@ -419,6 +419,15 @@ async function handleBatch(
 		)
 	}
 
+	const missingKeySecrets = getMissingS3KeySecrets(env)
+	if (missingKeySecrets.length > 0) {
+		return lfsErrorResponse(
+			`Storage is not configured correctly. Set the missing storage key secrets: ${missingKeySecrets.join(', ')}.`,
+			requestId,
+			500,
+		)
+	}
+
 	const context: ObjectContext = {
 		bucketUrl,
 		env,
@@ -957,6 +966,28 @@ async function getGitHubRepositoryInfo(
 
 		return { type: 'not-found' }
 	}
+}
+
+const s3KeySecretNames = [
+	'S3_READ_KEY_ID',
+	'S3_READ_SECRET_KEY',
+	'S3_READ_WRITE_KEY_ID',
+	'S3_READ_WRITE_SECRET_KEY',
+] as const
+
+/**
+ * Finds the storage key secrets that are unset or empty, so a misconfigured
+ * deployment can be reported as an LFS error before {@link createS3Clients}
+ * runs. aws4fetch throws on an absent key, which would escape as an opaque
+ * Worker exception, and signs with an empty one, which storage would only
+ * reject later as an unexplained per-object failure.
+ *
+ * @returns The names of the missing secrets, empty when all four are set.
+ */
+function getMissingS3KeySecrets(env: Env): string[] {
+	// Unset secrets are absent at runtime, whatever the declared types say
+	const secrets: Partial<Env> = env
+	return s3KeySecretNames.filter((name) => secrets[name] === undefined || secrets[name] === '')
 }
 
 function createS3Clients(env: Env): { readOnlyClient: AwsClient; readWriteClient: AwsClient } {
