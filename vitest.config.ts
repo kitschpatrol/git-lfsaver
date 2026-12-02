@@ -1,7 +1,13 @@
 /* eslint-disable ts/naming-convention -- Worker binding names are UPPER_CASE by convention */
 
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
+import process from 'node:process'
 import { defineConfig } from 'vitest/config'
+
+// Without a .dev.vars file, Wrangler adds the deployment's .env to the
+// worker's bindings. Any setting not pinned below, such as S3_BUCKET_URL, would
+// then reach the tests on a developer's machine but not in CI
+process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = 'false'
 
 export default defineConfig({
 	plugins: [
