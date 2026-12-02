@@ -428,17 +428,36 @@ describe('upload batch', () => {
 		const url = new URL(upload.href)
 		expect(url.origin).toBe(bucketOrigin)
 		expect(url.pathname).toBe(`/github.com/${repositoryId}/${oidA}`)
-		// Content-length caps the PUT's size and the signed content hash pins
-		// its bytes to the OID
+		// Content-length fixes the PUT's size and the signed checksum pins its
+		// bytes to the OID. Signing x-amz-content-sha256 instead would make R2
+		// reject the presigned URL's signature
 		expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe(
-			'content-length;host;x-amz-content-sha256',
+			'content-length;host;x-amz-checksum-sha256',
 		)
 		expect(url.searchParams.get('X-Amz-Credential')?.startsWith(`${readWriteKeyId}/`)).toBe(true)
-		// The client must send the signed hash header verbatim
-		expect(upload.header?.['x-amz-content-sha256']).toBe(oidA)
+		// The client must send the signed checksum header verbatim
+		expect(Object.keys(upload.header ?? {})).toEqual(['x-amz-checksum-sha256'])
 		expect(object.actions?.verify?.href).toBe(
 			'https://example.com/kitschpatrol/repo/objects/verify',
 		)
+	})
+
+	it('re-encodes the hex OID as the base64 checksum the client must send', async () => {
+		// SHA-256 of zero bytes, a known digest in both encodings
+		const emptyContentOid = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+		mockGitHubRepository({ pull: true, push: true })
+		mockObjectHead(emptyContentOid, 404)
+		const response = await postBatch('upload', [{ oid: emptyContentOid, size: 0 }])
+		const body = await parseBatchResponse(response)
+
+		const [object] = body.objects
+		if (object === undefined || 'error' in object) {
+			throw new Error('Expected success object')
+		}
+
+		expect(object.actions?.upload?.header).toEqual({
+			'x-amz-checksum-sha256': '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
+		})
 	})
 
 	it('omits actions for objects already stored with a matching size', async () => {

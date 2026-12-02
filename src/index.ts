@@ -1052,27 +1052,38 @@ function getObjectUrl(env: Env, storagePrefix: string, oid: string): string {
 	return `https://${env.S3_BUCKET}.${env.S3_ENDPOINT}/${storagePrefix}/${oid}`
 }
 
+function hexToBase64(hex: string): string {
+	const bytes = Array.from(hex.matchAll(/../gv), ([byte]) => Number.parseInt(byte, 16))
+	// eslint-disable-next-line no-restricted-globals
+	return btoa(String.fromCodePoint(...bytes))
+}
+
 async function sign(
 	s3: AwsClient,
 	env: Env,
 	path: string,
 	method: 'GET' | 'PUT',
-	uploadConstraints?: { contentLength: number; contentSha256: string },
+	uploadConstraints?: { checksumSha256: string; contentLength: number },
 ): Promise<string> {
 	const url = new URL(`https://${env.S3_BUCKET}.${env.S3_ENDPOINT}`)
 	url.pathname = path
 	url.searchParams.set('X-Amz-Expires', String(env.EXPIRY))
 
-	// Signing content-length caps how many bytes the client can PUT with this
-	// URL, and x-amz-content-sha256 declares the exact expected bytes, enforced
-	// by providers that validate it on presigned uploads. The client must send
-	// both headers verbatim; aws4fetch only signs them when allHeaders is set
+	// Signing content-length fixes how many bytes the client can PUT with this
+	// URL, and x-amz-checksum-sha256 declares the exact expected bytes, enforced
+	// by providers that validate checksums on upload. The client must send both
+	// headers verbatim; aws4fetch only signs them when allHeaders is set.
+	//
+	// The hash is deliberately not sent as x-amz-content-sha256: aws4fetch would
+	// sign that value as the canonical request's payload hash, but a presigned
+	// URL's payload hash is the literal UNSIGNED-PAYLOAD, so R2 rejects the
+	// signature
 	const headers: Record<string, string> =
 		uploadConstraints === undefined
 			? {}
 			: {
 					'content-length': String(uploadConstraints.contentLength),
-					'x-amz-content-sha256': uploadConstraints.contentSha256,
+					'x-amz-checksum-sha256': uploadConstraints.checksumSha256,
 				}
 
 	const signed = await s3.sign(url.href, {
@@ -1160,18 +1171,20 @@ async function processObject(
 	}
 
 	// The OID is the SHA-256 of the content, so signing it as the expected
-	// payload hash makes storage content-addressed: only the correct bytes can
-	// land at an object's address (on providers that enforce it)
+	// checksum makes storage content-addressed: only the correct bytes can
+	// land at an object's address (on providers that enforce it). S3 checksum
+	// headers carry the digest as base64 rather than the OID's hex
+	const checksumSha256 = hexToBase64(oid)
 	const signedUrl = await sign(readWriteClient, env, `${storagePrefix}/${oid}`, 'PUT', {
+		checksumSha256,
 		contentLength: size,
-		contentSha256: oid,
 	})
 	return {
 		actions: {
 			upload: {
 				expires_in: env.EXPIRY,
 				// Sent by the client verbatim; must match the signed value
-				header: { 'x-amz-content-sha256': oid },
+				header: { 'x-amz-checksum-sha256': checksumSha256 },
 				href: signedUrl,
 			},
 			verify: {
