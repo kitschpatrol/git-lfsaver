@@ -264,10 +264,10 @@ async function parseBatchResponse(response: Response): Promise<GitLfsBatchRespon
 	return gitLfsBatchResponseSchema.parse(await response.json())
 }
 
-function getSuccessObject(response: GitLfsBatchResponse): GitLfsBatchResponseObject {
-	const object = response.objects.find((entry) => entry.oid === oidA)
+function getSuccessObject(response: GitLfsBatchResponse, oid = oidA): GitLfsBatchResponseObject {
+	const object = response.objects.find((entry) => entry.oid === oid)
 	if (object === undefined || 'error' in object) {
-		throw new Error(`Expected success object for oid ${oidA}`)
+		throw new Error(`Expected success object for oid ${oid}`)
 	}
 
 	return object
@@ -450,8 +450,12 @@ describe('upload batch', () => {
 			'content-length;host;x-amz-checksum-sha256',
 		)
 		expect(url.searchParams.get('X-Amz-Credential')?.startsWith(`${readWriteKeyId}/`)).toBe(true)
-		// The client must send the signed checksum header verbatim
-		expect(Object.keys(upload.header ?? {})).toEqual(['x-amz-checksum-sha256'])
+		// The client must send the signed checksum header verbatim: the OID's
+		// bytes (all 0xaa) in base64
+		expect(upload.header).toEqual({
+			// cspell:disable-next-line -- base64 digest, not a word
+			'x-amz-checksum-sha256': 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=',
+		})
 	})
 
 	it('re-encodes the hex OID as the base64 checksum the client must send', async () => {
@@ -460,12 +464,7 @@ describe('upload batch', () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(emptyContentOid, 404)
 		const response = await postBatch('upload', [{ oid: emptyContentOid, size: 0 }])
-		const body = await parseBatchResponse(response)
-
-		const [object] = body.objects
-		if (object === undefined || 'error' in object) {
-			throw new Error('Expected success object')
-		}
+		const object = getSuccessObject(await parseBatchResponse(response), emptyContentOid)
 
 		expect(object.actions?.upload?.header).toEqual({
 			'x-amz-checksum-sha256': '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',

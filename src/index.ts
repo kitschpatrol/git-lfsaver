@@ -1042,7 +1042,8 @@ async function sign(
 	// Signing content-length fixes how many bytes the client can PUT with this
 	// URL, and x-amz-checksum-sha256 declares the exact expected bytes, enforced
 	// by providers that validate checksums on upload. The client must send both
-	// headers verbatim; aws4fetch only signs them when allHeaders is set.
+	// headers verbatim; aws4fetch only signs content-length when allHeaders is
+	// set.
 	//
 	// The hash is deliberately not sent as x-amz-content-sha256: aws4fetch would
 	// sign that value as the canonical request's payload hash, but a presigned
