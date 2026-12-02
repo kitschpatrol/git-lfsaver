@@ -21,7 +21,8 @@ const oidA = 'a'.repeat(64)
 const oidB = 'b'.repeat(64)
 const repositoryId = 12_345_678
 
-// Must match the fake bindings in vitest.config.ts
+// Must match the fake bindings in vitest.config.ts, which set the deprecated
+// S3_BUCKET and S3_ENDPOINT pair, so most tests exercise that fallback
 const bucketOrigin = 'https://test-bucket.example.r2.cloudflarestorage.com'
 const readKeyId = 'test-read-key'
 const readWriteKeyId = 'test-write-key'
@@ -218,13 +219,27 @@ async function post(
 	body: unknown,
 	headers: Record<string, string> = patAuthHeader(),
 ): Promise<Response> {
+	return send(path, body, headers, env)
+}
+
+/**
+ * Posts to the worker with the given bindings. An undefined binding stands in
+ * for an unset secret.
+ */
+async function send(
+	path: string,
+	body: unknown,
+	headers: Record<string, string>,
+	bindings: Partial<Record<keyof typeof env, unknown>>,
+): Promise<Response> {
 	const request = new Request<unknown, IncomingRequestCfProperties>(`https://example.com${path}`, {
 		body: JSON.stringify(body),
 		headers: { Accept: mime, 'Content-Type': mime, ...headers },
 		method: 'POST',
 	})
 	const context = createExecutionContext()
-	const response = await worker.fetch(request, env, context)
+	// Cast because tests deliberately pass bindings the declared types rule out
+	const response = await worker.fetch(request, bindings as typeof env, context)
 	await waitOnExecutionContext(context)
 	return response
 }
@@ -508,6 +523,64 @@ describe('verify endpoint', () => {
 		mockObjectHead(oidA, 500)
 		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
 		expect(response.status).toBe(502)
+	})
+})
+
+describe('storage bucket URL', () => {
+	const batchPath = '/kitschpatrol/repo/objects/batch'
+	const downloadBody = { objects: [{ oid: oidA, size: 8 }], operation: 'download' }
+
+	it('prefers S3_BUCKET_URL and keeps its path for checks and signed URLs', async () => {
+		// A path-style endpoint under a path prefix, as Wrangler's local R2
+		// emulator serves it
+		const bucketUrl = 'http://127.0.0.1:8787/cdn-cgi/local/r2/s3/local-bucket'
+		const objectUrl = `${bucketUrl}/github.com/${repositoryId}/${oidA}`
+		mockGitHubRepository({ pull: true, push: false })
+		pendingMocks.push({
+			method: 'HEAD',
+			response: () => new Response(undefined, { headers: { 'content-length': '8' } }),
+			url: objectUrl,
+		})
+
+		// The trailing slash must be normalized away
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			S3_BUCKET_URL: `${bucketUrl}/`,
+		})
+		expect(response.status).toBe(200)
+
+		const href = getSuccessObject(await parseBatchResponse(response)).actions?.download?.href
+		const url = new URL(href ?? '')
+		expect(`${url.origin}${url.pathname}`).toBe(objectUrl)
+		// The service can't be inferred from this hostname, so it must be stated
+		expect(url.searchParams.get('X-Amz-Credential')).toContain('/s3/aws4_request')
+	})
+
+	it('returns 500 when no bucket is configured', async () => {
+		mockGitHubRepository({ pull: true, push: false })
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			S3_BUCKET: undefined,
+			S3_BUCKET_URL: undefined,
+			S3_ENDPOINT: undefined,
+		})
+		expect(response.status).toBe(500)
+	})
+
+	it.each([
+		'not a url',
+		'ftp://bucket.example.com',
+		'https://bucket.example.com/?versionId=1',
+		'https://bucket.example.com/#fragment',
+	])('returns 500 when S3_BUCKET_URL is "%s"', async (bucketUrl) => {
+		mockGitHubRepository({ pull: true, push: false })
+		const response = await send(batchPath, downloadBody, patAuthHeader(), {
+			...env,
+			S3_BUCKET_URL: bucketUrl,
+		})
+		expect(response.status).toBe(500)
+		const body = z.object({ message: z.string() }).parse(await response.json())
+		expect(body.message).toContain('S3_BUCKET_URL')
 	})
 })
 

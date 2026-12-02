@@ -1,0 +1,34 @@
+/**
+ * Local-only configuration for the end-to-end tests (`pnpm run test:e2e`): the
+ * worker under test in front of Wrangler's local R2 bucket, reached through
+ * its experimental S3-compatible endpoint. Never deployed.
+ *
+ * It lives in its own directory so `wrangler dev` does not load the deployment
+ * secrets from the root `.env`. The test harness supplies the string bindings
+ * (storage URL, credentials, token public key) per run through `--env-file`.
+ */
+{
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "git-lfsaver-e2e",
+	"main": "../../src/index.ts",
+	"compatibility_date": "2026-07-30",
+	"r2_buckets": [
+		{
+			"binding": "E2E_BUCKET",
+			"bucket_name": "e2e-bucket",
+			"local_dev": {
+				/* Fake credentials, which must match `localStorage` in harness.ts */
+				"experimental_s3_credentials": {
+					"accessKeyId": "e2e-key-id",
+					"secretAccessKey": "e2e-secret-key",
+				},
+			},
+		},
+	],
+	"vars": {
+		"GITHUB_ALLOWED_OWNERS": [],
+		"ENFORCE_MIME": true,
+		"EXPIRY": 900,
+		"MAX_UPLOAD_FILE_SIZE": 4995000000,
+	},
+}

@@ -71,11 +71,10 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
    - `routes`: your custom domain, e.g. `lfs.example.com`.
    - Optionally adjust `EXPIRY` (presigned URL lifetime in seconds) and `MAX_UPLOAD_FILE_SIZE` (bytes, capped by [R2's single-PUT limit](https://developers.cloudflare.com/r2/platform/limits/)).
 
-6. Provide the bucket credentials as Worker secrets in a `.env`:
+6. Provide the bucket URL and credentials as Worker secrets in a `.env`:
 
    ```ini
-   S3_BUCKET = example-lfs
-   S3_ENDPOINT = <account-id>.r2.cloudflarestorage.com
+   S3_BUCKET_URL = https://example-lfs.<account-id>.r2.cloudflarestorage.com
    S3_READ_KEY_ID = <read-only key id>
    S3_READ_SECRET_KEY = <read-only secret>
    S3_READ_WRITE_KEY_ID = <read/write key id>
@@ -83,6 +82,8 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
    ```
 
    The checked-in `.template.env` can generate this from 1Password via `pnpm run init` (`op inject`) — point its `op://` references at your own vault items. The generated `.env` file is gitignored.
+
+   `S3_BUCKET_URL` is the full HTTP(S) URL of the bucket's S3 API root; the Worker appends the object key. Deployments set up before it existed name the bucket with two separate secrets instead, `S3_BUCKET` and `S3_ENDPOINT`. Those still work while `S3_BUCKET_URL` is unset, but they are deprecated and will be removed in the next major version.
 
 7. Deploy:
 
@@ -276,7 +277,7 @@ The holder uses the repo's normal `.lfsconfig` (the same owner-qualified URL as 
 
 ### Alternate storage providers
 
-Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs and virtual-hosted-style addressing (`https://<bucket>.<endpoint>/…`) should work by pointing `S3_ENDPOINT` at it — though only R2 is tested. Providers that require path-style addressing or an explicit signing region would need small changes. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-content-sha256` header, as R2 does — on providers that ignore it, uploads are still size-capped but not hash-pinned.
+Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs should work by pointing `S3_BUCKET_URL` at the bucket — though only R2 is tested. Both virtual-hosted-style (`https://<bucket>.<endpoint>`) and path-style (`https://<endpoint>/<bucket>`) URLs work, since the Worker only appends the object key. The signing region is inferred from R2, AWS, and Backblaze B2 hostnames and otherwise defaults to `us-east-1`, so a provider that needs a different one would need a small change. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-content-sha256` header, as R2 does — on providers that ignore it, uploads are still size-capped but not hash-pinned.
 
 ## Limits
 
@@ -352,6 +353,20 @@ No history rewriting needed: LFS objects are content-addressed, so you copy them
 ### What if I'm not on GitHub now, but move there later?
 
 The same move in reverse: once the repo exists on GitHub, look up its numeric ID (`gh api repos/<owner>/<name> --jq .id`), copy objects from `self/<repo-name>` to `github.com/<id>` in the bucket, and point `.lfsconfig` at the owner-qualified URL — GitHub credentials take over from there.
+
+## Development
+
+```sh
+pnpm run test          # Unit tests, in the Workers runtime with storage and GitHub mocked
+pnpm run test:e2e      # End-to-end tests against Wrangler's local R2 emulator
+pnpm run test:e2e:live # The same tests against a real bucket
+```
+
+The end-to-end tests start the Worker with `wrangler dev` and push and clone with a real `git-lfs` client, which must be on your path. They use a throwaway self-issued token, so no GitHub credentials are involved, and an isolated Git configuration, so yours is never read.
+
+By default storage is Wrangler's local R2 emulator, through its experimental S3-compatible endpoint. It checks signatures the way R2 does, but it does not check an upload's checksum against its content. The test that shows uploads are pinned to their hash therefore only runs in the live mode.
+
+The live mode reads `S3_BUCKET_URL` and the four key secrets from the environment, or from the deployment's `.env` if it exists. It stores its objects under `self/e2e-…` prefixes and deletes them when it finishes. In CI the live job runs when the repository has `E2E_S3_BUCKET_URL`, `E2E_S3_READ_KEY_ID`, `E2E_S3_READ_SECRET_KEY`, `E2E_S3_READ_WRITE_KEY_ID`, and `E2E_S3_READ_WRITE_SECRET_KEY` secrets, ideally for a dedicated test bucket, and is skipped otherwise.
 
 ## Maintainers
 
