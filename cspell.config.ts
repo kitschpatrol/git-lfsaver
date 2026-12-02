@@ -8,6 +8,7 @@ export default cspellConfig({
 		'keypair',
 		'lightseagreen',
 		'locksverify',
+		'nosystem',
 		'subrequest',
 		'subrequests',
 	],

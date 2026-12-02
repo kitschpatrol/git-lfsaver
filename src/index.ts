@@ -35,6 +35,7 @@ type RepositoryAddress =
 	{ name: string; type: 'self' } | { owner: string; repo: string; type: 'github' }
 
 type ObjectContext = {
+	bucketUrl: string
 	env: Env
 	readOnlyClient: AwsClient
 	readWriteClient: AwsClient
@@ -74,6 +75,8 @@ async function getSelfIssuedPublicKey(publicKey: string): Promise<CryptoKey | Ui
 
 // eslint-disable-next-line no-control-regex
 const controlCharacterRegex = /[\u{0}-\u{1F}\u{7F}]/v
+
+const trailingSlashesRegex = /\/+$/v
 
 // Storage keys are namespaced per provider (`github.com/<id>/…`,
 // `self/<name>/…`) so future forges can never collide with existing prefixes
@@ -407,7 +410,17 @@ async function handleBatch(
 		return authorization.errorResponse
 	}
 
+	const bucketUrl = resolveBucketUrl(env)
+	if (bucketUrl === undefined) {
+		return lfsErrorResponse(
+			"Storage is not configured correctly. Set S3_BUCKET_URL to the full HTTP(S) URL of the bucket's S3 API root, without a query string or fragment.",
+			requestId,
+			500,
+		)
+	}
+
 	const context: ObjectContext = {
+		bucketUrl,
 		env,
 		...createS3Clients(env),
 		storagePrefix: authorization.storagePrefix,
@@ -951,22 +964,63 @@ function createS3Clients(env: Env): { readOnlyClient: AwsClient; readWriteClient
 	// batch into over a thousand subrequests during a storage outage, blowing
 	// the Workers subrequest limit. Fail fast instead; the git-lfs client has
 	// its own retry logic.
+	//
+	// The service is stated because aws4fetch can only infer it from hostnames
+	// it recognizes, which leaves out custom domains and local endpoints. The
+	// region is left to inference, since it varies by provider
 	return {
 		readOnlyClient: new AwsClient({
 			accessKeyId: env.S3_READ_KEY_ID,
 			retries: 0,
 			secretAccessKey: env.S3_READ_SECRET_KEY,
+			service: 's3',
 		}),
 		readWriteClient: new AwsClient({
 			accessKeyId: env.S3_READ_WRITE_KEY_ID,
 			retries: 0,
 			secretAccessKey: env.S3_READ_WRITE_SECRET_KEY,
+			service: 's3',
 		}),
 	}
 }
 
-function getObjectUrl(env: Env, storagePrefix: string, oid: string): string {
-	return `https://${env.S3_BUCKET}.${env.S3_ENDPOINT}/${storagePrefix}/${oid}`
+/**
+ * Resolves the root URL of the bucket's S3 API, to which object keys are
+ * appended. `S3_BUCKET_URL` takes precedence. When it is unset, the URL is
+ * derived from the deprecated `S3_BUCKET` and `S3_ENDPOINT` pair as a
+ * virtual-hosted-style address, so deployments configured that way keep working
+ * until the pair is removed in the next major version.
+ *
+ * @returns The URL without a trailing slash, or `undefined` when the
+ *   configuration does not yield an HTTP(S) URL free of query string and
+ *   fragment.
+ */
+function resolveBucketUrl(env: Env): string | undefined {
+	// Unset secrets are absent at runtime, whatever the declared types say
+	const { S3_BUCKET_URL: configuredUrl } = env as Partial<Env>
+	const rawUrl =
+		configuredUrl === undefined || configuredUrl === ''
+			? getDeprecatedBucketUrl(env)
+			: configuredUrl
+	if (rawUrl === undefined || !URL.canParse(rawUrl)) {
+		return undefined
+	}
+
+	const url = new URL(rawUrl)
+	const isSupported =
+		['http:', 'https:'].includes(url.protocol) && url.search === '' && url.hash === ''
+	return isSupported ? `${url.origin}${url.pathname.replace(trailingSlashesRegex, '')}` : undefined
+}
+
+/**
+ * Builds the bucket URL from the deprecated `S3_BUCKET` and `S3_ENDPOINT`
+ * secrets. Delete this along with those bindings in the next major version.
+ */
+function getDeprecatedBucketUrl(env: Env): string | undefined {
+	const { S3_BUCKET: bucket, S3_ENDPOINT: endpoint } = env as Partial<Env>
+	return bucket === undefined || endpoint === undefined
+		? undefined
+		: `https://${bucket}.${endpoint}`
 }
 
 function hexToBase64(hex: string): string {
@@ -978,12 +1032,11 @@ function hexToBase64(hex: string): string {
 async function sign(
 	s3: AwsClient,
 	env: Env,
-	path: string,
+	objectUrl: string,
 	method: 'GET' | 'PUT',
 	uploadConstraints?: { checksumSha256: string; contentLength: number },
 ): Promise<string> {
-	const url = new URL(`https://${env.S3_BUCKET}.${env.S3_ENDPOINT}`)
-	url.pathname = path
+	const url = new URL(objectUrl)
 	url.searchParams.set('X-Amz-Expires', String(env.EXPIRY))
 
 	// Signing content-length fixes how many bytes the client can PUT with this
@@ -1018,7 +1071,7 @@ async function processObject(
 	operation: 'download' | 'upload',
 	context: ObjectContext,
 ): Promise<GitLfsBatchResponseErrorObject | GitLfsBatchResponseObject> {
-	const { env, readOnlyClient, readWriteClient, storagePrefix } = context
+	const { bucketUrl, env, readOnlyClient, readWriteClient, storagePrefix } = context
 
 	// Uploads only: objects already in storage must stay downloadable even if
 	// MAX_UPLOAD_FILE_SIZE is later lowered beneath their size
@@ -1033,10 +1086,10 @@ async function processObject(
 		} satisfies GitLfsBatchResponseErrorObject
 	}
 
+	const objectUrl = `${bucketUrl}/${storagePrefix}/${oid}`
+
 	// One subrequest per object: existence check for downloads, dedup check for uploads
-	const headResponse = await readOnlyClient.fetch(getObjectUrl(env, storagePrefix, oid), {
-		method: 'HEAD',
-	})
+	const headResponse = await readOnlyClient.fetch(objectUrl, { method: 'HEAD' })
 
 	// Anything other than "exists" or "missing" is a storage-side failure —
 	// don't sign URLs against an unknown state
@@ -1063,7 +1116,7 @@ async function processObject(
 			} satisfies GitLfsBatchResponseErrorObject
 		}
 
-		const signedUrl = await sign(readOnlyClient, env, `${storagePrefix}/${oid}`, 'GET')
+		const signedUrl = await sign(readOnlyClient, env, objectUrl, 'GET')
 		return {
 			actions: {
 				download: {
@@ -1092,7 +1145,7 @@ async function processObject(
 	// land at an object's address (on providers that enforce it). S3 checksum
 	// headers carry the digest as base64 rather than the OID's hex
 	const checksumSha256 = hexToBase64(oid)
-	const signedUrl = await sign(readWriteClient, env, `${storagePrefix}/${oid}`, 'PUT', {
+	const signedUrl = await sign(readWriteClient, env, objectUrl, 'PUT', {
 		checksumSha256,
 		contentLength: size,
 	})
