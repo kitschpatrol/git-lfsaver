@@ -460,6 +460,28 @@ describe('upload batch', () => {
 		})
 	})
 
+	it('returns a verify action that authenticates with only its own headers', async () => {
+		mockGitHubRepository({ pull: true, push: true })
+		mockObjectHead(oidA, 404)
+		const batchResponse = await postBatch('upload', [{ oid: oidA, size: 8 }])
+		const object = getSuccessObject(await parseBatchResponse(batchResponse))
+		const verify = object.actions?.verify
+		if (verify === undefined) {
+			throw new Error('Expected verify action')
+		}
+
+		// The object is marked authenticated, so git-lfs sends the verify
+		// request with the action's headers and no credentials of its own
+		expect(object.authenticated).toBe(true)
+		mockObjectHead(oidA, 200, 8)
+		const verifyResponse = await post(
+			new URL(verify.href).pathname,
+			{ oid: oidA, size: 8 },
+			verify.header ?? {},
+		)
+		expect(verifyResponse.status).toBe(200)
+	})
+
 	it('omits actions for objects already stored with a matching size', async () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(oidA, 200, 8)
@@ -655,10 +677,12 @@ describe('self-issued token authentication', () => {
 		}
 
 		expect(new URL(upload.href).pathname).toBe(`/${selfIssuedStoragePrefix}/${oidA}`)
-		// The verify action must use the single-segment URL shape too
-		expect(object.actions?.verify?.href).toBe(
-			`https://example.com/${selfIssuedRepositoryName}/objects/verify`,
-		)
+		// The verify action must use the single-segment URL shape too, and
+		// carry the token since the client won't add credentials itself
+		expect(object.actions?.verify).toEqual({
+			header: oidcAuthHeader(token),
+			href: `https://example.com/${selfIssuedRepositoryName}/objects/verify`,
+		})
 	})
 
 	it('verifies uploads with a push token', async () => {

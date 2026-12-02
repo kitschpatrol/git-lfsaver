@@ -43,6 +43,7 @@ type ObjectContext = {
 	readOnlyClient: AwsClient
 	readWriteClient: AwsClient
 	storagePrefix: string
+	verifyHeader: Record<string, string>
 	verifyUrl: string
 }
 
@@ -420,10 +421,20 @@ async function handleBatch(
 		return authorization.errorResponse
 	}
 
+	const authorizationHeader = request.headers.get('Authorization')
+
 	const context: ObjectContext = {
 		env,
 		...createS3Clients(env),
 		storagePrefix: authorization.storagePrefix,
+		// Objects are marked authenticated so clients send the presigned transfer
+		// URLs as-is, which also stops git-lfs from adding its own credentials to
+		// the verify request. Handing the caller's credential back in the verify
+		// action makes the client send it explicitly. Only anonymous downloads
+		// lack one, and those never get a verify action. The tradeoff: git-lfs
+		// redacts Authorization request headers from its traces but not response
+		// bodies, so GIT_CURL_VERBOSE output of a push contains the credential
+		verifyHeader: authorizationHeader === null ? {} : { Authorization: authorizationHeader },
 		// Echo the request's own path shape (default, explicit-host, or
 		// self-issued) so the client verifies against the URL form it already uses
 		verifyUrl: new URL(
@@ -1101,7 +1112,7 @@ async function processObject(
 	operation: 'download' | 'upload',
 	context: ObjectContext,
 ): Promise<GitLfsBatchResponseErrorObject | GitLfsBatchResponseObject> {
-	const { env, readOnlyClient, readWriteClient, storagePrefix, verifyUrl } = context
+	const { env, readOnlyClient, readWriteClient, storagePrefix, verifyHeader, verifyUrl } = context
 
 	// Uploads only: objects already in storage must stay downloadable even if
 	// MAX_UPLOAD_FILE_SIZE is later lowered beneath their size
@@ -1188,6 +1199,7 @@ async function processObject(
 				href: signedUrl,
 			},
 			verify: {
+				header: verifyHeader,
 				href: verifyUrl,
 			},
 		},
