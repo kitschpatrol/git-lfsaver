@@ -96,8 +96,8 @@ type CachedAuthorization = {
 
 // Short-lived per-isolate cache of GitHub authorization results, keyed by a
 // hash of the credential (the credential itself is never stored). Cuts the
-// GitHub API round-trip on repeated batches. The
-// tradeoff: a revoked token or changed permission can linger for up to the TTL.
+// GitHub API round-trip on repeated batches. The tradeoff: a revoked token or
+// changed permission can linger for up to the TTL.
 const authorizationCache = new Map<string, CachedAuthorization>()
 const authorizationCacheTtl = 5 * 60 * 1000
 const authorizationCacheMaxEntries = 1000
@@ -1025,7 +1025,7 @@ function getDeprecatedBucketUrl(env: Env): string | undefined {
 
 function hexToBase64(hex: string): string {
 	const bytes = Array.from(hex.matchAll(/../gv), ([byte]) => Number.parseInt(byte, 16))
-	// eslint-disable-next-line no-restricted-globals
+	// eslint-disable-next-line no-restricted-globals -- Uint8Array's toBase64 is not in the ES2025 lib, and uint8array-extras would be a dependency for one 32-byte conversion
 	return btoa(String.fromCodePoint(...bytes))
 }
 
@@ -1149,10 +1149,11 @@ async function processObject(
 		checksumSha256,
 		contentLength: size,
 	})
-	// The spec's optional verify action is deliberately absent: the signed
-	// content-length and checksum mean storage only answers the PUT with a 200
-	// once exactly the expected bytes are stored, so a verify request could
-	// only re-check what the upload already proved
+	// The spec's optional verify action is deliberately absent: with the signed
+	// content-length and checksum, storage that enforces checksums (as R2 does)
+	// only answers the PUT with a 200 once exactly the expected bytes are
+	// stored, so a verify request could only re-check what the upload already
+	// proved
 	return {
 		actions: {
 			upload: {

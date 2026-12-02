@@ -284,7 +284,7 @@ Storage speaks plain SigV4, so any S3-compatible provider that supports presigne
 - Uploads up to `MAX_UPLOAD_FILE_SIZE` (default just under 5 GB, R2's single-PUT ceiling). Multipart uploads for larger objects are not supported.
 - Batches up to 100 objects (the git-lfs client default). Each object costs one R2 subrequest, so the Workers paid plan's subrequest limit is recommended over the free plan's 50.
 - File locking is not supported.
-- Post-upload verification (the LFS spec's optional [`verify` action](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification)) is not supported, because it would be redundant: every upload URL is signed for one exact size and SHA-256 checksum, so storage rejects anything else, and an upload that succeeds is already verified.
+- Post-upload verification (the LFS spec's optional [`verify` action](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification)) is not supported, because it would be redundant: every upload URL is signed for one exact size and SHA-256 checksum, so storage that checks the checksum, as R2 does, rejects anything else, and an upload that succeeds is already verified.
 
 ## Price Comparison
 
