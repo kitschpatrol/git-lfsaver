@@ -4,5 +4,5 @@
 		"types": ["./worker-configuration.d.ts"]
 	},
 	"include": ["**/**.*"],
-	"exclude": ["test"]
+	"exclude": ["test/*.ts"]
 }
