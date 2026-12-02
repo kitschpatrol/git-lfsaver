@@ -67,6 +67,11 @@ type FetchMock = { isPersistent?: boolean; method: string; response: () => Respo
 
 const pendingMocks: FetchMock[] = []
 
+// Unmatched requests are recorded as well as thrown: the worker answers a
+// rejected storage check with a per-object 502, which would otherwise hide a
+// stray request from any test that expects that 502
+const unexpectedRequests: string[] = []
+
 beforeAll(() => {
 	vi.stubGlobal(
 		'fetch',
@@ -78,7 +83,9 @@ beforeAll(() => {
 			)
 			const mock = index === -1 ? undefined : pendingMocks[index]
 			if (mock === undefined) {
-				throw new Error(`Unexpected fetch: ${request.method} ${request.url}`)
+				const route = `${request.method} ${request.url}`
+				unexpectedRequests.push(route)
+				throw new Error(`Unexpected fetch: ${route}`)
 			}
 
 			if (mock.isPersistent !== true) {
@@ -100,11 +107,20 @@ beforeAll(() => {
 })
 
 afterEach(() => {
-	// Every single-use mocked route registered by a test must have been hit
+	vi.restoreAllMocks()
+
+	// Every single-use mocked route registered by a test must have been hit,
+	// and the worker must not have requested anything else
 	const leftover = pendingMocks.filter((mock) => mock.isPersistent !== true)
 	const persistent = pendingMocks.filter((mock) => mock.isPersistent === true)
 	pendingMocks.length = 0
 	pendingMocks.push(...persistent)
+	const unexpected = unexpectedRequests.splice(0)
+
+	if (unexpected.length > 0) {
+		throw new Error(`Unexpected fetches: ${unexpected.join(', ')}`)
+	}
+
 	if (leftover.length === 0) {
 		return
 	}
@@ -414,6 +430,36 @@ describe('download batch', () => {
 		expect(getErrorObject(body, oidA).error.code).toBe(502)
 	})
 
+	it('returns a per-object 502 when storage cannot be reached', async () => {
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		mockGitHubRepository({ pull: true, push: false })
+		pendingMocks.push({
+			method: 'HEAD',
+			response() {
+				throw new TypeError('Network connection lost.')
+			},
+			url: `${bucketOrigin}/github.com/${repositoryId}/${oidA}`,
+		})
+		mockObjectHead(oidB, 200, 16)
+		const response = await postBatch('download', [
+			{ oid: oidA, size: 8 },
+			{ oid: oidB, size: 16 },
+		])
+		expect(response.status).toBe(200)
+		const body = await parseBatchResponse(response)
+
+		const { error } = getErrorObject(body, oidA)
+		expect(error.code).toBe(502)
+		expect(error.message).toContain('Network connection lost.')
+		// The failure stays with its own object instead of failing the batch
+		expect(getSuccessObject(body, oidB).actions?.download).toBeDefined()
+		// The batch answers 200, so the log is the operator's only record
+		expect(consoleError).toHaveBeenCalledExactlyOnceWith(
+			expect.stringContaining(oidA),
+			expect.objectContaining({ message: 'Network connection lost.' }),
+		)
+	})
+
 	it('signs downloads for stored objects larger than MAX_UPLOAD_FILE_SIZE', async () => {
 		// The size cap applies to uploads only: lowering MAX_UPLOAD_FILE_SIZE
 		// must not strand objects already in storage
@@ -513,6 +559,30 @@ describe('upload batch', () => {
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
 		const body = await parseBatchResponse(response)
 		expect(getErrorObject(body, oidA).error.code).toBe(502)
+	})
+
+	it('returns a per-object 502 instead of signing when storage cannot be reached', async () => {
+		// Silences the worker's log of the failure
+		vi.spyOn(console, 'error').mockImplementation(() => undefined)
+		mockGitHubRepository({ pull: true, push: true })
+		pendingMocks.push({
+			method: 'HEAD',
+			response() {
+				throw new TypeError('Network connection lost.')
+			},
+			url: `${bucketOrigin}/github.com/${repositoryId}/${oidA}`,
+		})
+		mockObjectHead(oidB, 404)
+		const response = await postBatch('upload', [
+			{ oid: oidA, size: 8 },
+			{ oid: oidB, size: 16 },
+		])
+		expect(response.status).toBe(200)
+		const body = await parseBatchResponse(response)
+
+		// An unknown storage state must not be treated as "missing" and signed
+		expect(getErrorObject(body, oidA).error.code).toBe(502)
+		expect(getSuccessObject(body, oidB).actions?.upload).toBeDefined()
 	})
 })
 
