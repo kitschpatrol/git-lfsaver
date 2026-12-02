@@ -460,26 +460,19 @@ describe('upload batch', () => {
 		})
 	})
 
-	it('returns a verify action that authenticates with only its own headers', async () => {
+	it('leaves upload objects unauthenticated so clients send credentials to verify', async () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(oidA, 404)
-		const batchResponse = await postBatch('upload', [{ oid: oidA, size: 8 }])
-		const object = getSuccessObject(await parseBatchResponse(batchResponse))
-		const verify = object.actions?.verify
-		if (verify === undefined) {
-			throw new Error('Expected verify action')
-		}
+		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
+		const object = getSuccessObject(await parseBatchResponse(response))
 
-		// The object is marked authenticated, so git-lfs sends the verify
-		// request with the action's headers and no credentials of its own
-		expect(object.authenticated).toBe(true)
-		mockObjectHead(oidA, 200, 8)
-		const verifyResponse = await post(
-			new URL(verify.href).pathname,
-			{ oid: oidA, size: 8 },
-			verify.header ?? {},
-		)
-		expect(verifyResponse.status).toBe(200)
+		// The git-lfs client sends no credentials to any action of an object
+		// marked authenticated, and the verify endpoint rejects bare requests
+		expect(object.authenticated).toBe(false)
+		// The caller's credential is not handed back for the client to replay
+		expect(object.actions?.verify).toEqual({
+			href: 'https://example.com/kitschpatrol/repo/objects/verify',
+		})
 	})
 
 	it('omits actions for objects already stored with a matching size', async () => {
@@ -536,6 +529,14 @@ describe('verify endpoint', () => {
 		expect(response.status).toBe(422)
 		const body = z.object({ message: z.string() }).parse(await response.json())
 		expect(body.message).toContain('stored size 4')
+	})
+
+	it('asks for credentials when verify is sent without them', async () => {
+		// Empty headers omit the default PAT Authorization header. git-lfs
+		// sends its first verify bare and retries with credentials on this 401
+		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 }, {})
+		expect(response.status).toBe(401)
+		expect(response.headers.get('LFS-Authenticate')).toBe('Basic realm="Git LFS"')
 	})
 
 	it('requires push permission to verify', async () => {
@@ -677,12 +678,10 @@ describe('self-issued token authentication', () => {
 		}
 
 		expect(new URL(upload.href).pathname).toBe(`/${selfIssuedStoragePrefix}/${oidA}`)
-		// The verify action must use the single-segment URL shape too, and
-		// carry the token since the client won't add credentials itself
-		expect(object.actions?.verify).toEqual({
-			header: oidcAuthHeader(token),
-			href: `https://example.com/${selfIssuedRepositoryName}/objects/verify`,
-		})
+		// The verify action must use the single-segment URL shape too
+		expect(object.actions?.verify?.href).toBe(
+			`https://example.com/${selfIssuedRepositoryName}/objects/verify`,
+		)
 	})
 
 	it('verifies uploads with a push token', async () => {
