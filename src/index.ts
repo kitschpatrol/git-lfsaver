@@ -1090,7 +1090,24 @@ async function processObject(
 	const objectUrl = `${bucketUrl}/${storagePrefix}/${oid}`
 
 	// One subrequest per object: existence check for downloads, dedup check for uploads
-	const headResponse = await readOnlyClient.fetch(objectUrl, { method: 'HEAD' })
+	let headResponse: Response
+	try {
+		headResponse = await readOnlyClient.fetch(objectUrl, { method: 'HEAD' })
+	} catch (error) {
+		// Fetch rejects instead of returning a response when storage can't be
+		// reached at all, such as on a dropped connection. Uncaught, that would
+		// reject the whole batch as an opaque Worker exception rather than an
+		// LFS error, failing objects whose checks succeeded
+		const reason = error instanceof Error ? error.message : String(error)
+		return {
+			error: {
+				code: 502,
+				message: `Could not reach storage while checking the object: ${reason}`,
+			},
+			oid,
+			size,
+		} satisfies GitLfsBatchResponseErrorObject
+	}
 
 	// Anything other than "exists" or "missing" is a storage-side failure —
 	// don't sign URLs against an unknown state

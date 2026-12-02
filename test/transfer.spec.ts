@@ -414,6 +414,30 @@ describe('download batch', () => {
 		expect(getErrorObject(body, oidA).error.code).toBe(502)
 	})
 
+	it('returns a per-object 502 when storage cannot be reached', async () => {
+		mockGitHubRepository({ pull: true, push: false })
+		pendingMocks.push({
+			method: 'HEAD',
+			response() {
+				throw new TypeError('Network connection lost.')
+			},
+			url: `${bucketOrigin}/github.com/${repositoryId}/${oidA}`,
+		})
+		mockObjectHead(oidB, 200, 16)
+		const response = await postBatch('download', [
+			{ oid: oidA, size: 8 },
+			{ oid: oidB, size: 16 },
+		])
+		expect(response.status).toBe(200)
+		const body = await parseBatchResponse(response)
+
+		const { error } = getErrorObject(body, oidA)
+		expect(error.code).toBe(502)
+		expect(error.message).toContain('Network connection lost.')
+		// The failure stays with its own object instead of failing the batch
+		expect(getSuccessObject(body, oidB).actions?.download).toBeDefined()
+	})
+
 	it('signs downloads for stored objects larger than MAX_UPLOAD_FILE_SIZE', async () => {
 		// The size cap applies to uploads only: lowering MAX_UPLOAD_FILE_SIZE
 		// must not strand objects already in storage
