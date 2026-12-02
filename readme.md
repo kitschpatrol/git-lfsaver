@@ -277,13 +277,14 @@ The holder uses the repo's normal `.lfsconfig` (the same owner-qualified URL as 
 
 ### Alternate storage providers
 
-Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs should work by pointing `S3_BUCKET_URL` at the bucket — though only R2 is tested. Both virtual-hosted-style (`https://<bucket>.<endpoint>`) and path-style (`https://<endpoint>/<bucket>`) URLs work, since the Worker only appends the object key. The signing region is inferred from R2, AWS, and Backblaze B2 hostnames and otherwise defaults to `us-east-1`, so a provider that needs a different one would need a small change. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-content-sha256` header, as R2 does — on providers that ignore it, uploads are still size-capped but not hash-pinned.
+Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs should work by pointing `S3_BUCKET_URL` at the bucket — though only R2 is tested. Both virtual-hosted-style (`https://<bucket>.<endpoint>`) and path-style (`https://<endpoint>/<bucket>`) URLs work, since the Worker only appends the object key. The signing region is inferred from R2, AWS, and Backblaze B2 hostnames and otherwise defaults to `us-east-1`, so a provider that needs a different one would need a small change. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-checksum-sha256` header, as R2 does — on providers that ignore it, uploads are still held to their exact declared size but not hash-pinned, and since there is [no separate verification step](#limits), a corrupted upload would only be caught when a client downloads the object and checks its hash. Pushing again would not repair it, because the Worker skips uploads of objects already stored at the expected size, so the corrupted object has to be deleted from the bucket first.
 
 ## Limits
 
 - Uploads up to `MAX_UPLOAD_FILE_SIZE` (default just under 5 GB, R2's single-PUT ceiling). Multipart uploads for larger objects are not supported.
 - Batches up to 100 objects (the git-lfs client default). Each object costs one R2 subrequest, so the Workers paid plan's subrequest limit is recommended over the free plan's 50.
 - File locking is not supported.
+- Post-upload verification (the LFS spec's optional [`verify` action](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification)) is not supported, because it would be redundant: every upload URL is signed for one exact size and SHA-256 checksum, so storage that checks the checksum, as R2 does, rejects anything else, and an upload that succeeds is already verified.
 
 ## Price Comparison
 

@@ -66,6 +66,11 @@ describe('routing', () => {
 		const response = await post('/kitschpatrol/repo/objects/unknown', {})
 		expect(response.status).toBe(404)
 	})
+
+	it('returns 404 for the removed verify endpoint', async () => {
+		const response = await post('/kitschpatrol/repo/objects/verify', { oid: validOid, size: 1 })
+		expect(response.status).toBe(404)
+	})
 })
 
 describe('owner allowlist', () => {
@@ -168,14 +173,6 @@ describe('authentication', () => {
 			batchBody([{ oid: validOid, size: 1 }]),
 			{ Authorization: 'Bearer whatever' },
 		)
-		expect(response.status).toBe(401)
-	})
-
-	it('requires authentication on the verify endpoint', async () => {
-		const response = await post('/kitschpatrol/repo/objects/verify', {
-			oid: validOid,
-			size: 1,
-		})
 		expect(response.status).toBe(401)
 	})
 })

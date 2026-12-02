@@ -34,21 +34,11 @@ const gitLfsBatchRequestSchema = z.object({
 	transfers: z.array(z.string()).optional(), // Optional array of transfer adapter identifiers (defaults to 'basic' if omitted)
 })
 
-/**
- * Verification Request
- * https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification
- */
-const gitLfsVerifyRequestSchema = z.object({
-	oid: z.string().regex(sha256OidPattern, 'Must be a lowercase hex SHA-256 OID'),
-	size: z.number().int().min(0),
-})
-
 export type GitLfsRef = z.infer<typeof gitLfsRefSchema>
 export type GitLfsObject = z.infer<typeof gitLfsObjectSchema>
 export type GitLfsBatchRequest = z.infer<typeof gitLfsBatchRequestSchema>
-export type GitLfsVerifyRequest = z.infer<typeof gitLfsVerifyRequestSchema>
 
-export { gitLfsBatchRequestSchema, gitLfsObjectSchema, gitLfsRefSchema, gitLfsVerifyRequestSchema }
+export { gitLfsBatchRequestSchema, gitLfsObjectSchema, gitLfsRefSchema }
 
 /**
  * HTTP Batch Response
@@ -93,7 +83,6 @@ const objectSchema = z
 			.object({
 				download: actionSchema.optional(),
 				upload: actionSchema.optional(),
-				verify: actionSchema.optional(),
 			})
 			.strict()
 			.optional(),

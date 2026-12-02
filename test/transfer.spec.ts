@@ -264,10 +264,10 @@ async function parseBatchResponse(response: Response): Promise<GitLfsBatchRespon
 	return gitLfsBatchResponseSchema.parse(await response.json())
 }
 
-function getSuccessObject(response: GitLfsBatchResponse): GitLfsBatchResponseObject {
-	const object = response.objects.find((entry) => entry.oid === oidA)
+function getSuccessObject(response: GitLfsBatchResponse, oid = oidA): GitLfsBatchResponseObject {
+	const object = response.objects.find((entry) => entry.oid === oid)
 	if (object === undefined || 'error' in object) {
-		throw new Error(`Expected success object for oid ${oidA}`)
+		throw new Error(`Expected success object for oid ${oid}`)
 	}
 
 	return object
@@ -428,7 +428,7 @@ describe('download batch', () => {
 })
 
 describe('upload batch', () => {
-	it('signs an upload URL with the size constrained and a verify action', async () => {
+	it('signs an upload URL with the size and checksum constrained', async () => {
 		mockGitHubRepository({ pull: true, push: true })
 		mockObjectHead(oidA, 404)
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
@@ -443,17 +443,45 @@ describe('upload batch', () => {
 		const url = new URL(upload.href)
 		expect(url.origin).toBe(bucketOrigin)
 		expect(url.pathname).toBe(`/github.com/${repositoryId}/${oidA}`)
-		// Content-length caps the PUT's size and the signed content hash pins
-		// its bytes to the OID
+		// Content-length fixes the PUT's size and the signed checksum pins its
+		// bytes to the OID. Signing x-amz-content-sha256 instead would make R2
+		// reject the presigned URL's signature
 		expect(url.searchParams.get('X-Amz-SignedHeaders')).toBe(
-			'content-length;host;x-amz-content-sha256',
+			'content-length;host;x-amz-checksum-sha256',
 		)
 		expect(url.searchParams.get('X-Amz-Credential')?.startsWith(`${readWriteKeyId}/`)).toBe(true)
-		// The client must send the signed hash header verbatim
-		expect(upload.header?.['x-amz-content-sha256']).toBe(oidA)
-		expect(object.actions?.verify?.href).toBe(
-			'https://example.com/kitschpatrol/repo/objects/verify',
-		)
+		// The client must send the signed checksum header verbatim: the OID's
+		// bytes (all 0xaa) in base64
+		expect(upload.header).toEqual({
+			// cspell:disable-next-line -- base64 digest, not a word
+			'x-amz-checksum-sha256': 'qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqo=',
+		})
+	})
+
+	it('re-encodes the hex OID as the base64 checksum the client must send', async () => {
+		// SHA-256 of zero bytes, a known digest in both encodings
+		const emptyContentOid = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+		mockGitHubRepository({ pull: true, push: true })
+		mockObjectHead(emptyContentOid, 404)
+		const response = await postBatch('upload', [{ oid: emptyContentOid, size: 0 }])
+		const object = getSuccessObject(await parseBatchResponse(response), emptyContentOid)
+
+		expect(object.actions?.upload?.header).toEqual({
+			'x-amz-checksum-sha256': '47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=',
+		})
+	})
+
+	it('returns only an upload action, marked authenticated', async () => {
+		mockGitHubRepository({ pull: true, push: true })
+		mockObjectHead(oidA, 404)
+		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
+		const object = getSuccessObject(await parseBatchResponse(response))
+
+		// The presigned URL carries its own authorization, so the client must
+		// send it without credentials. There is no verify action: the signed
+		// upload already proves what was stored
+		expect(object.authenticated).toBe(true)
+		expect(Object.keys(object.actions ?? {})).toEqual(['upload'])
 	})
 
 	it('omits actions for objects already stored with a matching size', async () => {
@@ -485,44 +513,6 @@ describe('upload batch', () => {
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }])
 		const body = await parseBatchResponse(response)
 		expect(getErrorObject(body, oidA).error.code).toBe(502)
-	})
-})
-
-describe('verify endpoint', () => {
-	it('confirms objects stored with the expected size', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 200, 8)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(200)
-	})
-
-	it('returns 404 when the uploaded object is missing', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 404)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(404)
-	})
-
-	it('returns 422 when the stored size differs', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 200, 4)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(422)
-		const body = z.object({ message: z.string() }).parse(await response.json())
-		expect(body.message).toContain('stored size 4')
-	})
-
-	it('requires push permission to verify', async () => {
-		mockGitHubRepository({ pull: true, push: false })
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(403)
-	})
-
-	it('returns 502 instead of "not found" when storage errors', async () => {
-		mockGitHubRepository({ pull: true, push: true })
-		mockObjectHead(oidA, 500)
-		const response = await post('/kitschpatrol/repo/objects/verify', { oid: oidA, size: 8 })
-		expect(response.status).toBe(502)
 	})
 })
 
@@ -709,21 +699,6 @@ describe('self-issued token authentication', () => {
 		}
 
 		expect(new URL(upload.href).pathname).toBe(`/${selfIssuedStoragePrefix}/${oidA}`)
-		// The verify action must use the single-segment URL shape too
-		expect(object.actions?.verify?.href).toBe(
-			`https://example.com/${selfIssuedRepositoryName}/objects/verify`,
-		)
-	})
-
-	it('verifies uploads with a push token', async () => {
-		mockObjectHead(oidA, 200, 8, selfIssuedStoragePrefix)
-		const token = await signSelfIssuedToken()
-		const response = await post(
-			`/${selfIssuedRepositoryName}/objects/verify`,
-			{ oid: oidA, size: 8 },
-			oidcAuthHeader(token),
-		)
-		expect(response.status).toBe(200)
 	})
 
 	it('denies uploads with a pull-only token', async () => {
@@ -1074,11 +1049,8 @@ describe('explicit provider host paths', () => {
 		}
 
 		// Storage resolves to the same provider-namespaced prefix as the
-		// two-segment form, and the verify URL echoes the explicit host shape
+		// two-segment form
 		expect(new URL(upload.href).pathname).toBe(`/github.com/${repositoryId}/${oidA}`)
-		expect(object.actions?.verify?.href).toBe(
-			'https://example.com/github.com/kitschpatrol/repo/objects/verify',
-		)
 	})
 
 	it('matches the host case-insensitively', async () => {
