@@ -1,9 +1,8 @@
 import { cspellConfig } from '@kitschpatrol/cspell-config'
 
 export default cspellConfig({
-	ignorePaths: ['worker-configuration.d.ts', '**/changelog.md'],
+	ignorePaths: ['worker-configuration.d.ts'],
 	words: [
-		'chagent',
 		'cloudflarestorage',
 		'dedup',
 		'keypair',
