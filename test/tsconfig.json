@@ -5,5 +5,5 @@
 		"types": ["@cloudflare/vitest-plugin/types"]
 	},
 	"include": ["./**/*.ts", "../worker-configuration.d.ts", "../src/secrets.d.ts"],
-	"exclude": []
+	"exclude": ["e2e"]
 }

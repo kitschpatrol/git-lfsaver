@@ -355,6 +355,20 @@ No history rewriting needed: LFS objects are content-addressed, so you copy them
 
 The same move in reverse: once the repo exists on GitHub, look up its numeric ID (`gh api repos/<owner>/<name> --jq .id`), copy objects from `self/<repo-name>` to `github.com/<id>` in the bucket, and point `.lfsconfig` at the owner-qualified URL — GitHub credentials take over from there.
 
+## Development
+
+```sh
+pnpm run test          # Unit tests, in the Workers runtime with storage and GitHub mocked
+pnpm run test:e2e      # End-to-end tests against Wrangler's local R2 emulator
+pnpm run test:e2e:live # The same tests against a real bucket
+```
+
+The end-to-end tests start the Worker with `wrangler dev` and push and clone with a real `git-lfs` client, which must be on your path. They use a throwaway self-issued token, so no GitHub credentials are involved, and an isolated Git configuration, so yours is never read.
+
+By default storage is Wrangler's local R2 emulator, through its experimental S3-compatible endpoint. It checks signatures the way R2 does, but it does not check an upload's checksum against its content. The test that shows uploads are pinned to their hash therefore only runs in the live mode.
+
+The live mode reads `S3_BUCKET_URL` and the four key secrets from the environment, or from the deployment's `.env` if it exists. It stores its objects under `self/e2e-…` prefixes and deletes them when it finishes. In CI the live job runs when the repository has `E2E_S3_BUCKET_URL`, `E2E_S3_READ_KEY_ID`, `E2E_S3_READ_SECRET_KEY`, `E2E_S3_READ_WRITE_KEY_ID`, and `E2E_S3_READ_WRITE_SECRET_KEY` secrets, ideally for a dedicated test bucket, and is skipped otherwise.
+
 ## Maintainers
 
 [kitschpatrol](https://github.com/kitschpatrol)

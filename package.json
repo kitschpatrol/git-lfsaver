@@ -37,6 +37,8 @@
 		"lint": "pnpm build && ksc lint --skip repo",
 		"release": "pnpm build && bumpp -c 'Release: %s' --all --execute 'chagent'",
 		"test": "vitest run",
+		"test:e2e": "pnpm build && vitest run --config vitest.e2e.config.ts",
+		"test:e2e:live": "pnpm build && vitest run --config vitest.e2e.config.ts --mode live",
 		"token": "node scripts/token.ts"
 	},
 	"dependencies": {

@@ -49,3 +49,96 @@ jobs:
 
       - name: Test
         run: pnpm run test
+
+  e2e:
+    name: End-to-end (local storage)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm ci
+
+      # A real git-lfs client pushes and clones through the worker
+      - name: Check for Git LFS
+        run: git lfs version
+
+      - name: Test
+        run: pnpm run test:e2e
+
+  # The same tests against a real bucket, which is the only place uploads can
+  # be shown to be pinned to their hash. Skipped until the E2E_S3_* secrets
+  # exist, and for pull requests that GitHub withholds secrets from.
+  e2e-live:
+    name: End-to-end (live storage)
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check for storage secrets
+        id: storage
+        env:
+          S3_BUCKET_URL: ${{ secrets.E2E_S3_BUCKET_URL }}
+        run: |
+          set -euo pipefail
+          if [ -z "$S3_BUCKET_URL" ]; then
+            echo "::warning::Skipping live storage tests because the E2E_S3_* secrets are not set on this repository."
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        if: steps.storage.outputs.configured == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        if: steps.storage.outputs.configured == 'true'
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        if: steps.storage.outputs.configured == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        if: steps.storage.outputs.configured == 'true'
+        run: pnpm ci
+
+      - name: Check for Git LFS
+        if: steps.storage.outputs.configured == 'true'
+        run: git lfs version
+
+      # The secrets are scoped to this step so dependency installation never
+      # sees them. The harness redacts presigned URLs from anything it prints.
+      - name: Test
+        if: steps.storage.outputs.configured == 'true'
+        env:
+          S3_BUCKET_URL: ${{ secrets.E2E_S3_BUCKET_URL }}
+          S3_READ_KEY_ID: ${{ secrets.E2E_S3_READ_KEY_ID }}
+          S3_READ_SECRET_KEY: ${{ secrets.E2E_S3_READ_SECRET_KEY }}
+          S3_READ_WRITE_KEY_ID: ${{ secrets.E2E_S3_READ_WRITE_KEY_ID }}
+          S3_READ_WRITE_SECRET_KEY: ${{ secrets.E2E_S3_READ_WRITE_SECRET_KEY }}
+        run: pnpm run test:e2e:live
