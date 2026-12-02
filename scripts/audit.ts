@@ -34,8 +34,7 @@ const numericPrefixRegex = /^\d+$/v
 const gitHubRepositorySchema = z.object({ full_name: z.string().optional() })
 
 type BucketConfig = {
-	bucket: string
-	endpoint: string
+	bucketUrl: string
 	keyId: string
 	secretKey: string
 }
@@ -83,23 +82,35 @@ async function loadBucketConfig(): Promise<BucketConfig> {
 			value = value.slice(1, -1)
 		}
 
-		variables[key] = value
+		// Empty values count as unset, as they do in the worker
+		if (value !== '') {
+			variables[key] = value
+		}
 	}
 
-	const bucket = variables.S3_BUCKET
-	const endpoint = variables.S3_ENDPOINT
-	const keyId = variables.S3_READ_KEY_ID
-	const secretKey = variables.S3_READ_SECRET_KEY
-	if (
-		bucket === undefined ||
-		endpoint === undefined ||
-		keyId === undefined ||
-		secretKey === undefined
-	) {
-		fail('.env is missing one of S3_BUCKET, S3_ENDPOINT, S3_READ_KEY_ID, or S3_READ_SECRET_KEY.')
+	const {
+		S3_BUCKET: bucket,
+		S3_BUCKET_URL: configuredUrl,
+		S3_ENDPOINT: endpoint,
+		S3_READ_KEY_ID: keyId,
+		S3_READ_SECRET_KEY: secretKey,
+	} = variables
+
+	// The worker's own rule: S3_BUCKET_URL takes precedence, and the deprecated
+	// S3_BUCKET and S3_ENDPOINT pair is a fallback until the next major version
+	const bucketUrl =
+		configuredUrl ??
+		(bucket === undefined || endpoint === undefined ? undefined : `https://${bucket}.${endpoint}`)
+
+	if (bucketUrl === undefined || keyId === undefined || secretKey === undefined) {
+		fail('.env is missing one of S3_BUCKET_URL, S3_READ_KEY_ID, or S3_READ_SECRET_KEY.')
 	}
 
-	return { bucket, endpoint, keyId, secretKey }
+	if (!URL.canParse(bucketUrl)) {
+		fail(`The bucket URL in .env is not a valid URL: "${bucketUrl}".`)
+	}
+
+	return { bucketUrl, keyId, secretKey }
 }
 
 function getGitHubToken(): string | undefined {
@@ -120,16 +131,19 @@ function getGitHubToken(): string | undefined {
 }
 
 async function listObjects(config_: BucketConfig): Promise<Array<{ key: string; size: number }>> {
+	// The service is stated because aws4fetch can only infer it from hostnames
+	// it recognizes, which leaves out custom domains and local endpoints
 	const client = new AwsClient({
 		accessKeyId: config_.keyId,
 		secretAccessKey: config_.secretKey,
+		service: 's3',
 	})
 
 	const objects: Array<{ key: string; size: number }> = []
 	let continuationToken: string | undefined
 
 	do {
-		const url = new URL(`https://${config_.bucket}.${config_.endpoint}/`)
+		const url = new URL(config_.bucketUrl)
 		url.searchParams.set('list-type', '2')
 		url.searchParams.set('max-keys', '1000')
 		if (continuationToken !== undefined) {
@@ -263,7 +277,7 @@ if (objects.length === 0) {
 	console.log(
 		values.json
 			? JSON.stringify({ prefixes: [], totals: { bytes: 0, objects: 0 } }, undefined, 2)
-			: `Bucket "${config.bucket}" is empty.`,
+			: `Bucket "${config.bucketUrl}" is empty.`,
 	)
 } else {
 	const groups = new Map<string, { bytes: number; objects: number }>()
