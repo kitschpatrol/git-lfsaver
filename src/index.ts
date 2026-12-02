@@ -39,6 +39,7 @@ type RepositoryAddress =
 	{ name: string; type: 'self' } | { owner: string; repo: string; type: 'github' }
 
 type ObjectContext = {
+	bucketUrl: string
 	env: Env
 	readOnlyClient: AwsClient
 	readWriteClient: AwsClient
@@ -81,6 +82,8 @@ async function getSelfIssuedPublicKey(publicKey: string): Promise<CryptoKey | Ui
 const controlCharacterRegex = /[\u{0}-\u{1F}\u{7F}]/v
 
 const batchPathSuffixRegex = /\/objects\/batch$/v
+
+const trailingSlashesRegex = /\/+$/v
 
 // Storage keys are namespaced per provider (`github.com/<id>/…`,
 // `self/<name>/…`) so future forges can never collide with existing prefixes
@@ -420,7 +423,13 @@ async function handleBatch(
 		return authorization.errorResponse
 	}
 
+	const bucketUrl = resolveBucketUrl(env)
+	if (bucketUrl === undefined) {
+		return storageMisconfiguredResponse(requestId)
+	}
+
 	const context: ObjectContext = {
+		bucketUrl,
 		env,
 		...createS3Clients(env),
 		storagePrefix: authorization.storagePrefix,
@@ -481,10 +490,15 @@ async function handleVerify(
 		return authorization.errorResponse
 	}
 
+	const bucketUrl = resolveBucketUrl(env)
+	if (bucketUrl === undefined) {
+		return storageMisconfiguredResponse(requestId)
+	}
+
 	const { oid, size } = result.data
 	const { readOnlyClient } = createS3Clients(env)
 	const headResponse = await readOnlyClient.fetch(
-		getObjectUrl(env, authorization.storagePrefix, oid),
+		`${bucketUrl}/${authorization.storagePrefix}/${oid}`,
 		{ method: 'HEAD' },
 	)
 
@@ -964,6 +978,14 @@ function lfsErrorResponse(
 	)
 }
 
+function storageMisconfiguredResponse(requestId: string): Response {
+	return lfsErrorResponse(
+		"Storage is not configured correctly. Set S3_BUCKET_URL to the full HTTP(S) URL of the bucket's S3 API root, without a query string or fragment.",
+		requestId,
+		500,
+	)
+}
+
 function isOwnerAllowed(owner: string, allowedOwners: string[]): boolean {
 	// GitHub owner names are case-insensitive; an empty allowlist rejects
 	// everyone (fail closed)
@@ -1034,33 +1056,73 @@ function createS3Clients(env: Env): { readOnlyClient: AwsClient; readWriteClient
 	// batch into over a thousand subrequests during a storage outage, blowing
 	// the Workers subrequest limit. Fail fast instead; the git-lfs client has
 	// its own retry logic.
+	//
+	// The service is stated because aws4fetch can only infer it from hostnames
+	// it recognizes, which leaves out custom domains and local endpoints. The
+	// region is left to inference, since it varies by provider
 	return {
 		readOnlyClient: new AwsClient({
 			accessKeyId: env.S3_READ_KEY_ID,
 			retries: 0,
 			secretAccessKey: env.S3_READ_SECRET_KEY,
+			service: 's3',
 		}),
 		readWriteClient: new AwsClient({
 			accessKeyId: env.S3_READ_WRITE_KEY_ID,
 			retries: 0,
 			secretAccessKey: env.S3_READ_WRITE_SECRET_KEY,
+			service: 's3',
 		}),
 	}
 }
 
-function getObjectUrl(env: Env, storagePrefix: string, oid: string): string {
-	return `https://${env.S3_BUCKET}.${env.S3_ENDPOINT}/${storagePrefix}/${oid}`
+/**
+ * Resolves the root URL of the bucket's S3 API, to which object keys are
+ * appended. `S3_BUCKET_URL` takes precedence. When it is unset, the URL is
+ * derived from the deprecated `S3_BUCKET` and `S3_ENDPOINT` pair as a
+ * virtual-hosted-style address, so deployments configured that way keep working
+ * until the pair is removed in the next major version.
+ *
+ * @returns The URL without a trailing slash, or `undefined` when the
+ *   configuration does not yield an HTTP(S) URL free of query string and
+ *   fragment.
+ */
+function resolveBucketUrl(env: Env): string | undefined {
+	// Unset secrets are absent at runtime, whatever the declared types say
+	const { S3_BUCKET_URL: configuredUrl } = env as Partial<Env>
+	const rawUrl =
+		configuredUrl === undefined || configuredUrl === ''
+			? getDeprecatedBucketUrl(env)
+			: configuredUrl
+	if (rawUrl === undefined || !URL.canParse(rawUrl)) {
+		return undefined
+	}
+
+	const url = new URL(rawUrl)
+	const isSupported =
+		['http:', 'https:'].includes(url.protocol) && url.search === '' && url.hash === ''
+	return isSupported ? `${url.origin}${url.pathname.replace(trailingSlashesRegex, '')}` : undefined
+}
+
+/**
+ * Builds the bucket URL from the deprecated `S3_BUCKET` and `S3_ENDPOINT`
+ * secrets. Delete this along with those bindings in the next major version.
+ */
+function getDeprecatedBucketUrl(env: Env): string | undefined {
+	const { S3_BUCKET: bucket, S3_ENDPOINT: endpoint } = env as Partial<Env>
+	return bucket === undefined || endpoint === undefined
+		? undefined
+		: `https://${bucket}.${endpoint}`
 }
 
 async function sign(
 	s3: AwsClient,
 	env: Env,
-	path: string,
+	objectUrl: string,
 	method: 'GET' | 'PUT',
 	uploadConstraints?: { contentLength: number; contentSha256: string },
 ): Promise<string> {
-	const url = new URL(`https://${env.S3_BUCKET}.${env.S3_ENDPOINT}`)
-	url.pathname = path
+	const url = new URL(objectUrl)
 	url.searchParams.set('X-Amz-Expires', String(env.EXPIRY))
 
 	// Signing content-length caps how many bytes the client can PUT with this
@@ -1090,7 +1152,7 @@ async function processObject(
 	operation: 'download' | 'upload',
 	context: ObjectContext,
 ): Promise<GitLfsBatchResponseErrorObject | GitLfsBatchResponseObject> {
-	const { env, readOnlyClient, readWriteClient, storagePrefix, verifyUrl } = context
+	const { bucketUrl, env, readOnlyClient, readWriteClient, storagePrefix, verifyUrl } = context
 
 	// Uploads only: objects already in storage must stay downloadable even if
 	// MAX_UPLOAD_FILE_SIZE is later lowered beneath their size
@@ -1105,10 +1167,10 @@ async function processObject(
 		} satisfies GitLfsBatchResponseErrorObject
 	}
 
+	const objectUrl = `${bucketUrl}/${storagePrefix}/${oid}`
+
 	// One subrequest per object: existence check for downloads, dedup check for uploads
-	const headResponse = await readOnlyClient.fetch(getObjectUrl(env, storagePrefix, oid), {
-		method: 'HEAD',
-	})
+	const headResponse = await readOnlyClient.fetch(objectUrl, { method: 'HEAD' })
 
 	// Anything other than "exists" or "missing" is a storage-side failure —
 	// don't sign URLs against an unknown state
@@ -1135,7 +1197,7 @@ async function processObject(
 			} satisfies GitLfsBatchResponseErrorObject
 		}
 
-		const signedUrl = await sign(readOnlyClient, env, `${storagePrefix}/${oid}`, 'GET')
+		const signedUrl = await sign(readOnlyClient, env, objectUrl, 'GET')
 		return {
 			actions: {
 				download: {
@@ -1162,7 +1224,7 @@ async function processObject(
 	// The OID is the SHA-256 of the content, so signing it as the expected
 	// payload hash makes storage content-addressed: only the correct bytes can
 	// land at an object's address (on providers that enforce it)
-	const signedUrl = await sign(readWriteClient, env, `${storagePrefix}/${oid}`, 'PUT', {
+	const signedUrl = await sign(readWriteClient, env, objectUrl, 'PUT', {
 		contentLength: size,
 		contentSha256: oid,
 	})
