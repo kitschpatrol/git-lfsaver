@@ -71,11 +71,10 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
    - `routes`: your custom domain, e.g. `lfs.example.com`.
    - Optionally adjust `EXPIRY` (presigned URL lifetime in seconds) and `MAX_UPLOAD_FILE_SIZE` (bytes, capped by [R2's single-PUT limit](https://developers.cloudflare.com/r2/platform/limits/)).
 
-6. Provide the bucket credentials as Worker secrets in a `.env`:
+6. Provide the bucket URL and credentials as Worker secrets in a `.env`:
 
    ```ini
-   S3_BUCKET = example-lfs
-   S3_ENDPOINT = <account-id>.r2.cloudflarestorage.com
+   S3_BUCKET_URL = https://example-lfs.<account-id>.r2.cloudflarestorage.com
    S3_READ_KEY_ID = <read-only key id>
    S3_READ_SECRET_KEY = <read-only secret>
    S3_READ_WRITE_KEY_ID = <read/write key id>
@@ -83,6 +82,8 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
    ```
 
    The checked-in `.template.env` can generate this from 1Password via `pnpm run init` (`op inject`) — point its `op://` references at your own vault items. The generated `.env` file is gitignored.
+
+   `S3_BUCKET_URL` is the full HTTP(S) URL of the bucket's S3 API root; the Worker appends the object key. Deployments set up before it existed name the bucket with two separate secrets instead, `S3_BUCKET` and `S3_ENDPOINT`. Those still work while `S3_BUCKET_URL` is unset, but they are deprecated and will be removed in the next major version.
 
 7. Deploy:
 
@@ -276,7 +277,7 @@ The holder uses the repo's normal `.lfsconfig` (the same owner-qualified URL as 
 
 ### Alternate storage providers
 
-Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs and virtual-hosted-style addressing (`https://<bucket>.<endpoint>/…`) should work by pointing `S3_ENDPOINT` at it — though only R2 is tested. Providers that require path-style addressing or an explicit signing region would need small changes. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-checksum-sha256` header, as R2 does — on providers that ignore it, uploads are still held to their exact declared size but not hash-pinned, and since there is [no separate verification step](#limits), a corrupted upload would only be caught when a client downloads the object and checks its hash.
+Storage speaks plain SigV4, so any S3-compatible provider that supports presigned URLs should work by pointing `S3_BUCKET_URL` at the bucket — though only R2 is tested. Both virtual-hosted-style (`https://<bucket>.<endpoint>`) and path-style (`https://<endpoint>/<bucket>`) URLs work, since the Worker only appends the object key. The signing region is inferred from R2, AWS, and Backblaze B2 hostnames and otherwise defaults to `us-east-1`, so a provider that needs a different one would need a small change. Note that upload integrity enforcement depends on the provider validating the signed `x-amz-checksum-sha256` header, as R2 does — on providers that ignore it, uploads are still held to their exact declared size but not hash-pinned, and since there is [no separate verification step](#limits), a corrupted upload would only be caught when a client downloads the object and checks its hash.
 
 ## Limits
 
