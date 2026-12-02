@@ -1098,11 +1098,15 @@ async function processObject(
 		// reached at all, such as on a dropped connection. Uncaught, that would
 		// reject the whole batch as an opaque Worker exception rather than an
 		// LFS error, failing objects whose checks succeeded
+		//
+		// Logged because the batch still answers 200, which leaves no other
+		// record of the failure for the operator
+		console.error(`Storage check failed for "${storagePrefix}/${oid}":`, error)
 		const reason = error instanceof Error ? error.message : String(error)
 		return {
 			error: {
 				code: 502,
-				message: `Could not reach storage while checking the object: ${reason}`,
+				message: `Could not reach storage while checking the object. Try again later. (${reason})`,
 			},
 			oid,
 			size,
