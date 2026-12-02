@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschpatrol/chagent).
+
+## [Unreleased]
+
+### Added
+
+- Add `S3_BUCKET_URL` to configure the Worker with the bucket's full HTTP(S) S3 API URL, including virtual-hosted and path-style endpoints.
+
+### Changed
+
+- Update `pnpm run audit` to read `S3_BUCKET_URL` from `.env` with the legacy settings as a fallback. Report malformed URLs before listing objects and show the full URL when the bucket is empty.
+
+### Deprecated
+
+- Deprecate `S3_BUCKET` and `S3_ENDPOINT` in favor of `S3_BUCKET_URL`. The two settings serve as a fallback until the next major release.
+
+### Removed
+
+- **Breaking:** Remove the post-upload `verify` action and the `/objects/verify` endpoint, which now returns `404`. This eliminates the verification `401` that failed first pushes of new LFS objects.
+
+### Fixed
+
+- Fix `SignatureDoesNotMatch` errors on presigned uploads to Cloudflare R2 by signing `x-amz-checksum-sha256` and binding each upload to its declared size and SHA-256 digest.
+- Return a per-object LFS `502` with the fetch error when a storage check fails to reach S3. Log the failure and continue processing the other objects in the upload or download batch.
+- Return an LFS `500` to authorized callers when the bucket URL is missing or invalid, or when a required S3 key secret is unset or empty. Name the setting or secrets that need attention.
+
+### Documentation
+
+- Update the deployment guide and 1Password environment template to use `S3_BUCKET_URL`. Document supported endpoint styles and how the signing region is inferred.
+- Explain the removal of post-upload verification, how storage providers enforce upload checksums, and how to replace a corrupted object when a provider ignores the checksum.
+- Document the unit and end-to-end test commands, the Git LFS prerequisite, and the storage secrets needed for live tests in CI.
+- Update the contributing guide to document chagent and link to the changelog.
+
+### Maintenance
+
+- Update the pinned runtime dependency `jose` to 6.2.19.
+- Refresh development dependencies and GitHub Actions, including Vitest and its Cloudflare plugin, Wrangler 4.170, shared-config 8.15 and pnpm 12.25.1. Remove redundant lint exclusions and drop `unrs-resolver` from the build allowlist.
+- Run chagent during release version bumps, backfill the changelog, and update the GitHub release notes action.
+- Add end-to-end tests for pushes, clones, deduplication and upload validation using a real Git LFS client. Run them in CI against Wrangler's local R2 emulator and against a live bucket when configured.
+- Refresh the generated Worker runtime types and declare storage secrets in both `Env` interfaces so type checking is independent of the local deployment `.env`.
+- Isolate unit tests from the deployment's `.env` and make transfer tests fail on unexpected requests.
+
 ## [1.0.3] - 2026-11-01
 
 ### Maintenance
@@ -64,3 +106,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 [1.0.1]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.0...v1.0.1
 [1.0.2]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.1...v1.0.2
 [1.0.3]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.2...v1.0.3
+[Unreleased]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.3...HEAD
