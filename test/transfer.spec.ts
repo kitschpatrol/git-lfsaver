@@ -161,13 +161,17 @@ function mockObjectHead(
 }
 
 async function signOidcToken(
-	claims: Record<string, unknown> = {},
-	options: { audience?: string; expiresAt?: number | string; issuer?: string } = {},
+	options: {
+		audience?: string
+		claims?: Record<string, unknown>
+		expiresAt?: number | string
+		issuer?: string
+	} = {},
 ): Promise<string> {
 	return new SignJWT({
 		repository: 'kitschpatrol/repo',
 		repository_id: String(repositoryId),
-		...claims,
+		...options.claims,
 	})
 		.setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
 		.setIssuer(options.issuer ?? githubActionsIssuer)
@@ -183,15 +187,20 @@ function oidcAuthHeader(token: string): Record<string, string> {
 }
 
 async function signSelfIssuedToken(
-	claims: Record<string, unknown> = {},
 	options: {
 		audience?: string
+		claims?: Record<string, unknown>
 		expiresAt?: number | string
 		key?: Awaited<ReturnType<typeof importJWK>>
 		omitExpiry?: boolean
 	} = {},
 ): Promise<string> {
-	const jwt = new SignJWT({ pull: true, push: true, repo: selfIssuedRepositoryName, ...claims })
+	const jwt = new SignJWT({
+		pull: true,
+		push: true,
+		repo: selfIssuedRepositoryName,
+		...options.claims,
+	})
 		.setProtectedHeader({ alg: 'EdDSA' })
 		.setIssuer(selfIssuedTokenIssuer)
 		.setAudience(options.audience ?? 'example.com')
@@ -550,31 +559,31 @@ describe('github actions oidc authentication', () => {
 	})
 
 	it('rejects tokens issued for a different repository', async () => {
-		const token = await signOidcToken({ repository: 'kitschpatrol/other' })
+		const token = await signOidcToken({ claims: { repository: 'kitschpatrol/other' } })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
 
 	it('rejects tokens with the wrong audience', async () => {
-		const token = await signOidcToken({}, { audience: 'https://github.com/kitschpatrol' })
+		const token = await signOidcToken({ audience: 'https://github.com/kitschpatrol' })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(401)
 	})
 
 	it('rejects expired tokens', async () => {
-		const token = await signOidcToken({}, { expiresAt: Math.floor(Date.now() / 1000) - 3600 })
+		const token = await signOidcToken({ expiresAt: Math.floor(Date.now() / 1000) - 3600 })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(401)
 	})
 
 	it('rejects tokens from an unexpected issuer', async () => {
-		const token = await signOidcToken({}, { issuer: 'https://evil.example.com' })
+		const token = await signOidcToken({ issuer: 'https://evil.example.com' })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(401)
 	})
 
 	it('rejects tokens missing a repository_id claim', async () => {
-		const token = await signOidcToken({ repository_id: undefined })
+		const token = await signOidcToken({ claims: { repository_id: undefined } })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
@@ -594,7 +603,7 @@ describe('self-issued token authentication', () => {
 	it('allows downloads with a pull token and no external auth call', async () => {
 		// No GitHub API or JWKS mock is registered: an unexpected call would throw
 		mockObjectHead(oidA, 200, 8, selfIssuedStoragePrefix)
-		const token = await signSelfIssuedToken({ push: false })
+		const token = await signSelfIssuedToken({ claims: { push: false } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -615,7 +624,7 @@ describe('self-issued token authentication', () => {
 
 	it('allows uploads with a push token', async () => {
 		mockObjectHead(oidA, 404, 0, selfIssuedStoragePrefix)
-		const token = await signSelfIssuedToken({ pull: false })
+		const token = await signSelfIssuedToken({ claims: { pull: false } })
 		const response = await postSelfBatch('upload', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(200)
 
@@ -645,13 +654,13 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('denies uploads with a pull-only token', async () => {
-		const token = await signSelfIssuedToken({ push: false })
+		const token = await signSelfIssuedToken({ claims: { push: false } })
 		const response = await postSelfBatch('upload', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
 
 	it('denies downloads with a push-only token', async () => {
-		const token = await signSelfIssuedToken({ pull: false })
+		const token = await signSelfIssuedToken({ claims: { pull: false } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -661,7 +670,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects tokens issued for a different repository', async () => {
-		const token = await signSelfIssuedToken({ repo: 'other-repo' })
+		const token = await signSelfIssuedToken({ claims: { repo: 'other-repo' } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -672,7 +681,7 @@ describe('self-issued token authentication', () => {
 
 	it('matches the repo claim case-insensitively and lowercases the storage prefix', async () => {
 		mockObjectHead(oidA, 200, 8, selfIssuedStoragePrefix)
-		const token = await signSelfIssuedToken({ repo: 'Local-Repo' })
+		const token = await signSelfIssuedToken({ claims: { repo: 'Local-Repo' } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -682,7 +691,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects tokens missing permission claims', async () => {
-		const token = await signSelfIssuedToken({ pull: undefined, push: undefined })
+		const token = await signSelfIssuedToken({ claims: { pull: undefined, push: undefined } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -692,7 +701,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects repo claims that are not safe storage paths', async () => {
-		const token = await signSelfIssuedToken({ repo: '../12345' })
+		const token = await signSelfIssuedToken({ claims: { repo: '../12345' } })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -702,7 +711,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects expired tokens', async () => {
-		const token = await signSelfIssuedToken({}, { expiresAt: Math.floor(Date.now() / 1000) - 3600 })
+		const token = await signSelfIssuedToken({ expiresAt: Math.floor(Date.now() / 1000) - 3600 })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -712,7 +721,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects tokens without an expiry', async () => {
-		const token = await signSelfIssuedToken({}, { omitExpiry: true })
+		const token = await signSelfIssuedToken({ omitExpiry: true })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -722,7 +731,7 @@ describe('self-issued token authentication', () => {
 	})
 
 	it('rejects tokens with the wrong audience', async () => {
-		const token = await signSelfIssuedToken({}, { audience: 'lfs.elsewhere.com' })
+		const token = await signSelfIssuedToken({ audience: 'lfs.elsewhere.com' })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -733,7 +742,7 @@ describe('self-issued token authentication', () => {
 
 	it('rejects tokens signed with a different key', async () => {
 		const { privateKey: otherKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' })
-		const token = await signSelfIssuedToken({}, { key: otherKey })
+		const token = await signSelfIssuedToken({ key: otherKey })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -784,7 +793,7 @@ describe('self-issued github grant authentication', () => {
 	it('allows downloads from the GitHub storage prefix with no GitHub API call', async () => {
 		// No GitHub API mock is registered: an unexpected call would throw
 		mockObjectHead(oidA, 200, 8)
-		const token = await signSelfIssuedToken(grantClaims)
+		const token = await signSelfIssuedToken({ claims: grantClaims })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(200)
 
@@ -800,7 +809,7 @@ describe('self-issued github grant authentication', () => {
 
 	it('allows uploads with a push grant', async () => {
 		mockObjectHead(oidA, 404)
-		const token = await signSelfIssuedToken({ ...grantClaims, pull: false })
+		const token = await signSelfIssuedToken({ claims: { ...grantClaims, pull: false } })
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(200)
 
@@ -809,26 +818,30 @@ describe('self-issued github grant authentication', () => {
 	})
 
 	it('denies operations the grant does not include', async () => {
-		const token = await signSelfIssuedToken({ ...grantClaims, push: false })
+		const token = await signSelfIssuedToken({ claims: { ...grantClaims, push: false } })
 		const response = await postBatch('upload', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
 
 	it('rejects grants presented for a different repository path', async () => {
-		const token = await signSelfIssuedToken({ ...grantClaims, repo: 'kitschpatrol/other' })
+		const token = await signSelfIssuedToken({
+			claims: { ...grantClaims, repo: 'kitschpatrol/other' },
+		})
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
 
 	it('rejects grants with a malformed repo ID', async () => {
-		const token = await signSelfIssuedToken({ ...grantClaims, github_repo_id: 'not-a-number' })
+		const token = await signSelfIssuedToken({
+			claims: { ...grantClaims, github_repo_id: 'not-a-number' },
+		})
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
 		expect(response.status).toBe(403)
 	})
 
 	it('rejects grants on single-segment paths', async () => {
 		// A grant's owner-qualified repo claim can never match a bare name
-		const token = await signSelfIssuedToken(grantClaims)
+		const token = await signSelfIssuedToken({ claims: grantClaims })
 		const response = await postSelfBatch(
 			'download',
 			[{ oid: oidA, size: 8 }],
@@ -838,7 +851,7 @@ describe('self-issued github grant authentication', () => {
 	})
 
 	it('still enforces the owner allowlist before token verification', async () => {
-		const token = await signSelfIssuedToken({ ...grantClaims, repo: 'attacker/repo' })
+		const token = await signSelfIssuedToken({ claims: { ...grantClaims, repo: 'attacker/repo' } })
 		const response = await post(
 			'/attacker/repo/objects/batch',
 			{ objects: [{ oid: oidA, size: 8 }], operation: 'download' },
