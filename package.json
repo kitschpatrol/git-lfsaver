@@ -28,10 +28,10 @@
 	"type": "module",
 	"scripts": {
 		"audit": "node scripts/audit.ts",
-		"build": "node scripts/version.ts",
+		"build": "node scripts/version.ts && cf workers types",
 		"clean-deep": "shx rm -f pnpm-lock.yaml && git clean -fdX",
-		"deploy": "pnpm run build && wrangler deploy --secrets-file .env",
-		"dev": "wrangler types && wrangler dev",
+		"deploy": "pnpm run build && cf deploy --secrets-file .env",
+		"dev": "cf dev",
 		"fix": "pnpm build && ksc fix --skip repo",
 		"init": "op inject -i .template.env -o .env",
 		"lint": "pnpm build && ksc lint --skip repo",
@@ -44,20 +44,21 @@
 	"dependencies": {
 		"@octokit/rest": "^22.0.1",
 		"aws4fetch": "^1.0.20",
-		"jose": "6.2.19",
+		"jose": "6.3.1",
 		"zod": "^4.6.7"
 	},
 	"devDependencies": {
-		"@cloudflare/vitest-plugin": "^1.10.2",
-		"@kitschpatrol/chagent": "^0.9.0",
+		"@cloudflare/vitest-plugin": "^1.13.2",
+		"@kitschpatrol/chagent": "^0.11.0",
 		"@kitschpatrol/shared-config": "^8.15.0",
 		"bumpp": "^12.3.0",
+		"cf": "^1.4.0",
 		"shx": "^0.4.0",
 		"typescript": "~6.0.3",
 		"vitest": "^5.1.2",
-		"wrangler": "^4.170.0"
+		"wrangler": "^4.177.0"
 	},
-	"packageManager": "pnpm@12.25.1",
+	"packageManager": "pnpm@12.31.0",
 	"devEngines": {
 		"runtime": {
 			"name": "node",

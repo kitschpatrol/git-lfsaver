@@ -19,9 +19,9 @@
  * repo's storage prefix, bypassing GitHub's permission model entirely.
  *
  * The private key stays in `token-signing-key.json` (gitignored); the printed
- * public key goes in the `SELF_ISSUED_TOKEN_PUBLIC_KEY` variable in
- * `wrangler.jsonc`. The worker verifies minted tokens against that public key,
- * so no secrets are deployed.
+ * public key goes in the `SELF_ISSUED_TOKEN_PUBLIC_KEY` binding in
+ * `cloudflare.config.ts`. The worker verifies minted tokens against that public
+ * key, so no secrets are deployed.
  */
 
 import { exportJWK, generateKeyPair, importJWK, SignJWT } from 'jose'
@@ -141,9 +141,9 @@ async function generateKey(): Promise<void> {
 		`Private signing key written to "${keyFile}" (gitignored — keep it out of version control).`,
 	)
 	console.log('')
-	console.log('Add the public key to "vars" in wrangler.jsonc and deploy:')
+	console.log('Add the public key to "worker.env" in cloudflare.config.ts and deploy:')
 	console.log('')
-	console.log(`  "SELF_ISSUED_TOKEN_PUBLIC_KEY": "${publicJwk.x}",`)
+	console.log(`  SELF_ISSUED_TOKEN_PUBLIC_KEY: bindings.text('${publicJwk.x}'),`)
 }
 
 async function mint(mintArguments: string[]): Promise<void> {

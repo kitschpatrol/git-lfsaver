@@ -4,6 +4,6 @@
 		"lib": ["ES2025"],
 		"types": ["@cloudflare/vitest-plugin/types"]
 	},
-	"include": ["./**/*.ts", "../worker-configuration.d.ts", "../src/secrets.d.ts"],
+	"include": ["./**/*.ts", "../.cloudflare/types", "../src/secrets.d.ts"],
 	"exclude": ["e2e"]
 }

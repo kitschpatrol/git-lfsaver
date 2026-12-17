@@ -31,12 +31,12 @@ For ease of integration with GitHub Actions workflows, a [`kitschpatrol/github-a
 
 ### Cloudflare setup
 
-Do this once to host LFS files for as many repositories as you'd like. We'll assume you have the [`git`](https://git-scm.com/install/), [`pnpm`](https://pnpm.io/), [`gh`](https://cli.github.com/) and [`wrangler`](https://developers.cloudflare.com/workers/wrangler/) CLI tools on your path.
+Do this once to host LFS files for as many repositories as you'd like. We'll assume you have the [`git`](https://git-scm.com/install/), [`pnpm`](https://pnpm.io/), [`gh`](https://cli.github.com/) and [`cf`](https://developers.cloudflare.com/cf/get-started/) CLI tools on your path, and that `cf` is signed in to your Cloudflare account (`cf auth login`).
 
 1. Create an R2 bucket to store your LFS data, e.g. `example-lfs`:
 
    ```sh
-   wrangler r2 bucket create example-lfs
+   cf r2 buckets create --name example-lfs
    ```
 
 2. Create a **read/write** account API token for the bucket:
@@ -65,10 +65,10 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
 
    A fork is recommended over a plain clone because deployment configuration is committed to the repository, so your setup edits in the next step become commits you carry — see [Updating the server](#updating-the-server).
 
-5. Configure `wrangler.jsonc` in the cloned repository root:
+5. Configure `cloudflare.config.ts` in the cloned repository root:
 
    - `GITHUB_ALLOWED_OWNERS`: array of GitHub users or orgs whose repositories may use the server. An empty array rejects everyone.
-   - `routes`: your custom domain, e.g. `lfs.example.com`.
+   - `domains`: your custom domain, e.g. `lfs.example.com`.
    - Optionally adjust `EXPIRY` (presigned URL lifetime in seconds) and `MAX_UPLOAD_FILE_SIZE` (bytes, capped by [R2's single-PUT limit](https://developers.cloudflare.com/r2/platform/limits/)).
 
 6. Provide the bucket URL and credentials as Worker secrets in a `.env`:
@@ -83,7 +83,9 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
 
    The checked-in `.template.env` can generate this from 1Password via `pnpm run init` (`op inject`) — point its `op://` references at your own vault items. The generated `.env` file is gitignored.
 
-   `S3_BUCKET_URL` is the full HTTP(S) URL of the bucket's S3 API root; the Worker appends the object key. Deployments set up before it existed name the bucket with two separate secrets instead, `S3_BUCKET` and `S3_ENDPOINT`. Those still work while `S3_BUCKET_URL` is unset, but they are deprecated and will be removed in the next major version.
+   `S3_BUCKET_URL` is the full HTTP(S) URL of the bucket's S3 API root; the Worker appends the object key. `cloudflare.config.ts` declares these five secrets, so `cf deploy` fails if one is missing from both `.env` and the deployed Worker.
+
+   Deployments set up before `S3_BUCKET_URL` existed name the bucket with two separate secrets instead, `S3_BUCKET` and `S3_ENDPOINT`. The Worker still falls back to them while `S3_BUCKET_URL` is unset or empty, but they are deprecated and will be removed in the next major version. Since `cf deploy` requires `S3_BUCKET_URL`, add it to `.env` before your next deploy.
 
 7. Deploy:
 
@@ -176,7 +178,7 @@ By default, authentication is handled via an OIDC token. No secrets are stored, 
 
 ### Updating the server
 
-Deployment configuration is committed rather than kept aside: `wrangler.jsonc` holds your routes and vars, and `worker-configuration.d.ts` is regenerated from them. Secrets stay in the gitignored `.env`. Working from a fork keeps your configuration as commits while letting you pull improvements from upstream:
+Deployment configuration is committed rather than kept aside: `cloudflare.config.ts` holds your domain and vars. Secrets stay in the gitignored `.env`. Working from a fork keeps your configuration as commits while letting you pull improvements from upstream:
 
 ```sh
 git fetch upstream
@@ -184,7 +186,7 @@ git merge upstream/main
 pnpm run deploy
 ```
 
-(`gh repo fork --clone` sets up the `upstream` remote for you.) Merge conflicts, if any, are confined to your configuration edits. If the generated `worker-configuration.d.ts` conflicts, don't resolve it by hand — take either side and rerun `pnpm exec wrangler types`.
+(`gh repo fork --clone` sets up the `upstream` remote for you.) Merge conflicts, if any, are confined to your configuration edits. The Worker's types are generated from `cloudflare.config.ts` into the gitignored `.cloudflare/` directory, so they never conflict.
 
 ## Authentication strategies
 
@@ -236,7 +238,7 @@ Self-issued repos are addressed by a bare single-segment name — `https://lfs.e
    pnpm run token generate-key
    ```
 
-   The private key is written to `token-signing-key.json` (gitignored). Copy the printed public key into `SELF_ISSUED_TOKEN_PUBLIC_KEY` in `wrangler.jsonc` and redeploy with `pnpm run deploy`. Leaving the variable empty keeps self-issued tokens disabled.
+   The private key is written to `token-signing-key.json` (gitignored). Copy the printed public key into `SELF_ISSUED_TOKEN_PUBLIC_KEY` in `cloudflare.config.ts` and redeploy with `pnpm run deploy`. Leaving the variable empty keeps self-issued tokens disabled.
 
 **Per person (or machine), by the operator:**
 
@@ -337,7 +339,7 @@ The numeric repo ID survives ownership transfers, so stored objects remain acces
 
 ### What if I delete my repo?
 
-The stored objects are stranded, not deleted: the worker has no deletion path, and once GitHub stops recognizing the repo nobody can authorize against it — but its objects keep occupying (and billing) bucket space under the repo's `github.com/<id>` prefix. Run `pnpm run audit` (in your clone of this repo) to list every prefix with its repository, object count, size, and status — deleted repos show as `orphaned` — then remove those prefixes from the bucket with `wrangler`, `rclone`, or the Cloudflare dashboard. This is a feature as much as a gap: it's your data in your bucket, recoverable until you delete it — unlike GitHub LFS, where purging data requires a support ticket.
+The stored objects are stranded, not deleted: the worker has no deletion path, and once GitHub stops recognizing the repo nobody can authorize against it — but its objects keep occupying (and billing) bucket space under the repo's `github.com/<id>` prefix. Run `pnpm run audit` (in your clone of this repo) to list every prefix with its repository, object count, size, and status — deleted repos show as `orphaned` — then remove those prefixes from the bucket with `rclone`, the Cloudflare dashboard, or a `cf` prefix-delete job (`cf r2 buckets jobs create example-lfs --job-type prefixDelete --prefix github.com/<id>/`). This is a feature as much as a gap: it's your data in your bucket, recoverable until you delete it — unlike GitHub LFS, where purging data requires a support ticket.
 
 ### What if my repo's self-hosted somewhere?
 

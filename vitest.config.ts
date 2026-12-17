@@ -1,25 +1,27 @@
 /* eslint-disable ts/naming-convention -- Worker binding names are UPPER_CASE by convention */
 
 import { cloudflareTest } from '@cloudflare/vitest-plugin'
-import process from 'node:process'
 import { defineConfig } from 'vitest/config'
 
-// Without a .dev.vars file, Wrangler adds the deployment's .env to the
-// worker's bindings. Any setting not pinned below, such as S3_BUCKET_URL, would
-// then reach the tests on a developer's machine but not in CI
-process.env.CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV = 'false'
-
 export default defineConfig({
+	// Otherwise the plugin resolves any secret declared in cloudflare.config.ts
+	// but not pinned below from the deployment's .env, which would reach the
+	// tests on a developer's machine but not in CI
+	envDir: false,
 	plugins: [
 		cloudflareTest({
+			config: true,
 			// Deterministic fake credentials so signing assertions run offline,
 			// without .env, and never touch real infrastructure
 			miniflare: {
 				bindings: {
 					// Pinned here so tests don't depend on the deployment's
-					// allowlist in wrangler.jsonc
+					// allowlist in cloudflare.config.ts
 					GITHUB_ALLOWED_OWNERS: ['kitschpatrol'],
 					S3_BUCKET: 'test-bucket',
+					// Empty counts as unset, so most tests exercise the deprecated
+					// S3_BUCKET and S3_ENDPOINT fallback
+					S3_BUCKET_URL: '',
 					S3_ENDPOINT: 'example.r2.cloudflarestorage.com',
 					S3_READ_KEY_ID: 'test-read-key',
 					S3_READ_SECRET_KEY: 'test-read-secret',
@@ -29,7 +31,6 @@ export default defineConfig({
 					SELF_ISSUED_TOKEN_PUBLIC_KEY: 'md403Y-XQZSe0jQscBC8anBx-IQlxvKmSjvV3LbAad0',
 				},
 			},
-			wrangler: { configPath: './wrangler.jsonc' },
 		}),
 	],
 })

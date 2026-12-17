@@ -1048,6 +1048,7 @@ function resolveBucketUrl(env: Env): string | undefined {
  * secrets. Delete this along with those bindings in the next major version.
  */
 function getDeprecatedBucketUrl(env: Env): string | undefined {
+	// eslint-disable-next-line ts/no-deprecated -- This fallback is the one intended reader of the deprecated pair
 	const { S3_BUCKET: bucket, S3_ENDPOINT: endpoint } = env as Partial<Env>
 	return bucket === undefined || endpoint === undefined
 		? undefined

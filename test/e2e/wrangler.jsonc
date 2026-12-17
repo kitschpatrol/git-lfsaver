@@ -11,7 +11,7 @@
 	"$schema": "../../node_modules/wrangler/config-schema.json",
 	"name": "git-lfsaver-e2e",
 	"main": "../../src/index.ts",
-	"compatibility_date": "2026-07-30",
+	"compatibility_date": "2026-12-17",
 	"r2_buckets": [
 		{
 			"binding": "E2E_BUCKET",
