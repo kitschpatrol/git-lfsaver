@@ -1,6 +1,7 @@
 import { knipConfig } from '@kitschpatrol/knip-config'
 
 export default knipConfig({
-	entry: ['wrangler.config.ts'],
 	ignore: ['src/schemas.ts'],
+	// The end-to-end test harness runs its binary by path, which Knip can't trace
+	ignoreDependencies: ['wrangler'],
 })
