@@ -72,7 +72,9 @@ describe('routing', () => {
 			},
 		)
 		const context = createExecutionContext()
-		const response = await worker.fetch(request, { ...env, ENFORCE_MIME: false }, context)
+		// Cast because the generated type is the deployment's literal value
+		const bindings = { ...env, ENFORCE_MIME: false } as unknown as typeof env
+		const response = await worker.fetch(request, bindings, context)
 		await waitOnExecutionContext(context)
 		// Past the header check, the request fails only for its missing credential
 		expect(response.status).toBe(401)

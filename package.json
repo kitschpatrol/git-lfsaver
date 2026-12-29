@@ -34,7 +34,7 @@
 		"dev": "cf dev",
 		"fix": "pnpm build && ksc fix --skip repo",
 		"init": "op inject -i .template.env -o .env",
-		"lint": "pnpm build && ksc lint --skip repo",
+		"lint": "pnpm build && ksc lint --skip repo && tsc --noEmit -p test",
 		"release": "pnpm build && bumpp -c 'Release: %s' --all --execute 'chagent'",
 		"test": "vitest run",
 		"test:e2e": "pnpm build && vitest run --config vitest.e2e.config.ts",
