@@ -5,7 +5,7 @@ import type { JWTPayload } from 'jose'
 import { Octokit } from '@octokit/rest'
 import { AwsClient } from 'aws4fetch'
 import { createRemoteJWKSet, decodeJwt, importJWK, jwtVerify } from 'jose'
-import { z } from 'zod'
+import * as z from 'zod'
 import type {
 	GitLfsBatchResponse,
 	GitLfsBatchResponseErrorObject,

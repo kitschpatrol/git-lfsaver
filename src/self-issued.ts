@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 
 /**
  * Shared contract for self-issued tokens: admin-minted Ed25519 JWTs that grant
