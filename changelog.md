@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschpatrol/chagent).
 
+## [Unreleased]
+
+### Changed
+
+- **Breaking:** Replace `wrangler.jsonc` with `cloudflare.config.ts`, and deploy with Cloudflare's `cf` CLI instead of Wrangler. To upgrade a fork, move your custom domain to `worker.domains` and your settings to `worker.env`, delete `wrangler.jsonc`, and sign in with `cf auth login`. `pnpm run deploy` now fails if any of the five required S3 secrets is missing from both `.env` and the deployed Worker.
+- Update `pnpm run token generate-key` to print the public key as a `bindings.text()` binding ready to paste into `cloudflare.config.ts`.
+
+### Removed
+
+- **Breaking:** Remove the deprecated `S3_BUCKET` and `S3_ENDPOINT` fallback from the Worker, `pnpm run audit`, and live end-to-end tests. Migrate existing configurations by setting `S3_BUCKET_URL` to `https://<S3_BUCKET>.<S3_ENDPOINT>`.
+
+### Fixed
+
+- Return an LFS `502` and log the failure when GitHub is unreachable, returns a server error, or sends malformed repository data. This avoids misleading `404` responses and unnecessary credential prompts on anonymous downloads.
+- Return `403` when GitHub blocks an authenticated repository lookup for policy reasons. Report primary and secondary rate limits as `429` and forward GitHub's `Retry-After` header when present.
+- Return an LFS `502` and log failures to retrieve GitHub Actions OIDC signing keys, avoiding a misleading `401` for the token.
+- Reject `--host` values in `pnpm run token mint` that cannot match the token audience, including uppercase hostnames, schemes, paths, and explicit default HTTPS ports. Report invalid `--expiry` values with example durations instead of a stack trace.
+- Prevent `pnpm run clean-deep` from deleting `.env`, `.env.*`, and the private token signing key in `token-signing-key.json`.
+
+### Documentation
+
+- Update the Cloudflare setup and upgrade guides and the 1Password environment template for `cf`, `cloudflare.config.ts`, and the required S3 secrets. Include examples for creating an R2 bucket and deleting orphaned repository prefixes with `cf`.
+- Explain the Workers free plan's 50-subrequest limit and recommend `git config --global lfs.transfer.batchSize 40` for each client. Git LFS ignores this setting in `.lfsconfig`.
+- Document the default `ENFORCE_MIME` checks on `Accept` and `Content-Type` and how to disable them for clients that omit the Git LFS media type.
+
+### Maintenance
+
+- Generate Worker types in the gitignored `.cloudflare/types` directory with `cf workers types` during builds. Remove the committed type declarations and unused build configuration.
+- Switch `pnpm dev` to `cf dev`, which serves localhost over HTTP instead of HTTPS. Advance the Worker and end-to-end test compatibility date to `2026-12-17`.
+- Replace `@octokit/rest` with `fetch` for GitHub repository lookups and validate the response fields with Zod. Import Zod as a namespace so unused parts are left out. Together these make the Worker bundle about 70% smaller.
+- Update the pinned runtime dependency `jose` to 6.3.1.
+- Load `cloudflare.config.ts` in Vitest without reading deployment secrets from `.env`. Pin the unit tests' bucket URL and MIME enforcement setting, and cover requests with MIME enforcement disabled.
+- Expand transfer tests to cover GitHub policy blocks, rate limits, retry delays, repository lookup failures, and unavailable or malformed OIDC signing keys.
+- Type-check the unit tests during `pnpm run lint` and resolve errors involving the generated Worker types.
+- Update pnpm to 12.31.0, Wrangler, the Cloudflare Vitest plugin, and chagent. Move the ESLint 10 peer dependency exception for `eslint-plugin-jsx-a11y` to a pnpm override.
+- Update the GitHub Actions used for Node.js setup, release notes, repository metadata synchronization, and dependency updates.
+
 ## [1.1.0] - 2026-12-02
 
 ### Added
@@ -107,3 +144,4 @@ Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschp
 [1.0.2]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.1...v1.0.2
 [1.0.3]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.2...v1.0.3
 [1.1.0]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.3...v1.1.0
+[Unreleased]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.1.0...HEAD
