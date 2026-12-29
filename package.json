@@ -29,7 +29,7 @@
 	"scripts": {
 		"audit": "node scripts/audit.ts",
 		"build": "node scripts/version.ts && cf workers types",
-		"clean-deep": "shx rm -f pnpm-lock.yaml && git clean -fdX",
+		"clean-deep": "shx rm -f pnpm-lock.yaml && git clean -fdX -e \"!.env\" -e \"!.env.*\" -e \"!token-signing-key.json\"",
 		"deploy": "pnpm run build && cf deploy --secrets-file .env",
 		"dev": "cf dev",
 		"fix": "pnpm build && ksc fix --skip repo",
