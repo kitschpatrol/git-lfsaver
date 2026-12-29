@@ -282,7 +282,7 @@ Storage speaks plain SigV4, so any S3-compatible provider that supports presigne
 ## Limits
 
 - Uploads up to `MAX_UPLOAD_FILE_SIZE` (default just under 5 GB, R2's single-PUT ceiling). Multipart uploads for larger objects are not supported.
-- Batches up to 100 objects (the git-lfs client default). Each object costs one R2 subrequest, so the Workers paid plan's subrequest limit is recommended over the free plan's 50.
+- Batches up to 100 objects (the git-lfs client default). Each object costs one subrequest, and the [Workers free plan](https://developers.cloudflare.com/workers/platform/limits/#subrequests) allows only 50 per request, so a full batch fails there. Either use the paid plan, or have everyone who uses the server run `git config --global lfs.transfer.batchSize 40`. Git LFS ignores this setting in `.lfsconfig`, so it can't be committed to the repo.
 - File locking is not supported.
 - Post-upload verification (the LFS spec's optional [`verify` action](https://github.com/git-lfs/git-lfs/blob/main/docs/api/basic-transfers.md#verification)) is not supported, because it would be redundant: every upload URL is signed for one exact size and SHA-256 checksum, so storage that checks the checksum, as R2 does, rejects anything else, and an upload that succeeds is already verified.
 
