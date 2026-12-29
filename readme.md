@@ -85,8 +85,6 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
 
    `S3_BUCKET_URL` is the full HTTP(S) URL of the bucket's S3 API root; the Worker appends the object key. `cloudflare.config.ts` declares these five secrets, so `cf deploy` fails if one is missing from both `.env` and the deployed Worker.
 
-   Deployments set up before `S3_BUCKET_URL` existed name the bucket with two separate secrets instead, `S3_BUCKET` and `S3_ENDPOINT`. The Worker still falls back to them while `S3_BUCKET_URL` is unset or empty, but they are deprecated and will be removed in the next major version. Since `cf deploy` requires `S3_BUCKET_URL`, add it to `.env` before your next deploy.
-
 7. Deploy:
 
    ```sh

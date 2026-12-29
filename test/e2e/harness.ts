@@ -107,8 +107,7 @@ async function getFreePort(): Promise<number> {
 /**
  * Reads real bucket settings from the environment, loading the deployment's
  * `.env` first when it exists so local runs need no extra setup. The names
- * match the worker's own bindings, including the deprecated bucket and endpoint
- * pair as a fallback for the URL.
+ * match the worker's own bindings.
  */
 function readLiveStorageSettings(): StorageSettings {
 	const dotenvPath = path.join(projectRoot, '.env')
@@ -117,12 +116,8 @@ function readLiveStorageSettings(): StorageSettings {
 		process.loadEnvFile(dotenvPath)
 	}
 
-	const { S3_BUCKET, S3_BUCKET_URL, S3_ENDPOINT } = process.env
-	const deprecatedBucketUrl =
-		isSet(S3_BUCKET) && isSet(S3_ENDPOINT) ? `https://${S3_BUCKET}.${S3_ENDPOINT}` : undefined
-
 	const settings = {
-		S3_BUCKET_URL: isSet(S3_BUCKET_URL) ? S3_BUCKET_URL : deprecatedBucketUrl,
+		S3_BUCKET_URL: process.env.S3_BUCKET_URL,
 		S3_READ_KEY_ID: process.env.S3_READ_KEY_ID,
 		S3_READ_SECRET_KEY: process.env.S3_READ_SECRET_KEY,
 		S3_READ_WRITE_KEY_ID: process.env.S3_READ_WRITE_KEY_ID,

@@ -89,18 +89,10 @@ async function loadBucketConfig(): Promise<BucketConfig> {
 	}
 
 	const {
-		S3_BUCKET: bucket,
-		S3_BUCKET_URL: configuredUrl,
-		S3_ENDPOINT: endpoint,
+		S3_BUCKET_URL: bucketUrl,
 		S3_READ_KEY_ID: keyId,
 		S3_READ_SECRET_KEY: secretKey,
 	} = variables
-
-	// The worker's own rule: S3_BUCKET_URL takes precedence, and the deprecated
-	// S3_BUCKET and S3_ENDPOINT pair is a fallback until the next major version
-	const bucketUrl =
-		configuredUrl ??
-		(bucket === undefined || endpoint === undefined ? undefined : `https://${bucket}.${endpoint}`)
 
 	if (bucketUrl === undefined || keyId === undefined || secretKey === undefined) {
 		fail('.env is missing one of S3_BUCKET_URL, S3_READ_KEY_ID, or S3_READ_SECRET_KEY.')

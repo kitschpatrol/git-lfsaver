@@ -18,11 +18,7 @@ export default defineConfig({
 					// Pinned here so tests don't depend on the deployment's
 					// allowlist in cloudflare.config.ts
 					GITHUB_ALLOWED_OWNERS: ['kitschpatrol'],
-					S3_BUCKET: 'test-bucket',
-					// Empty counts as unset, so most tests exercise the deprecated
-					// S3_BUCKET and S3_ENDPOINT fallback
-					S3_BUCKET_URL: '',
-					S3_ENDPOINT: 'example.r2.cloudflarestorage.com',
+					S3_BUCKET_URL: 'https://test-bucket.example.r2.cloudflarestorage.com',
 					S3_READ_KEY_ID: 'test-read-key',
 					S3_READ_SECRET_KEY: 'test-read-secret',
 					S3_READ_WRITE_KEY_ID: 'test-write-key',

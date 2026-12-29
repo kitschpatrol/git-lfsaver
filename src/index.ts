@@ -1017,10 +1017,7 @@ function createS3Clients(env: Env): { readOnlyClient: AwsClient; readWriteClient
 
 /**
  * Resolves the root URL of the bucket's S3 API, to which object keys are
- * appended. `S3_BUCKET_URL` takes precedence. When it is unset, the URL is
- * derived from the deprecated `S3_BUCKET` and `S3_ENDPOINT` pair as a
- * virtual-hosted-style address, so deployments configured that way keep working
- * until the pair is removed in the next major version.
+ * appended, from `S3_BUCKET_URL`.
  *
  * @returns The URL without a trailing slash, or `undefined` when the
  *   configuration does not yield an HTTP(S) URL free of query string and
@@ -1028,11 +1025,7 @@ function createS3Clients(env: Env): { readOnlyClient: AwsClient; readWriteClient
  */
 function resolveBucketUrl(env: Env): string | undefined {
 	// Unset secrets are absent at runtime, whatever the declared types say
-	const { S3_BUCKET_URL: configuredUrl } = env as Partial<Env>
-	const rawUrl =
-		configuredUrl === undefined || configuredUrl === ''
-			? getDeprecatedBucketUrl(env)
-			: configuredUrl
+	const { S3_BUCKET_URL: rawUrl } = env as Partial<Env>
 	if (rawUrl === undefined || !URL.canParse(rawUrl)) {
 		return undefined
 	}
@@ -1041,18 +1034,6 @@ function resolveBucketUrl(env: Env): string | undefined {
 	const isSupported =
 		['http:', 'https:'].includes(url.protocol) && url.search === '' && url.hash === ''
 	return isSupported ? `${url.origin}${url.pathname.replace(trailingSlashesRegex, '')}` : undefined
-}
-
-/**
- * Builds the bucket URL from the deprecated `S3_BUCKET` and `S3_ENDPOINT`
- * secrets. Delete this along with those bindings in the next major version.
- */
-function getDeprecatedBucketUrl(env: Env): string | undefined {
-	// eslint-disable-next-line ts/no-deprecated -- This fallback is the one intended reader of the deprecated pair
-	const { S3_BUCKET: bucket, S3_ENDPOINT: endpoint } = env as Partial<Env>
-	return bucket === undefined || endpoint === undefined
-		? undefined
-		: `https://${bucket}.${endpoint}`
 }
 
 function hexToBase64(hex: string): string {

@@ -21,8 +21,7 @@ const oidA = 'a'.repeat(64)
 const oidB = 'b'.repeat(64)
 const repositoryId = 12_345_678
 
-// Must match the fake bindings in vitest.config.ts, which set the deprecated
-// S3_BUCKET and S3_ENDPOINT pair, so most tests exercise that fallback
+// Must match the fake bindings in vitest.config.ts
 const bucketOrigin = 'https://test-bucket.example.r2.cloudflarestorage.com'
 const readKeyId = 'test-read-key'
 const readWriteKeyId = 'test-write-key'
@@ -590,7 +589,7 @@ describe('storage configuration', () => {
 	const batchPath = '/kitschpatrol/repo/objects/batch'
 	const downloadBody = { objects: [{ oid: oidA, size: 8 }], operation: 'download' }
 
-	it('prefers S3_BUCKET_URL and keeps its path for checks and signed URLs', async () => {
+	it('keeps the path of S3_BUCKET_URL for checks and signed URLs', async () => {
 		// A path-style endpoint under a path prefix, as Wrangler's local R2
 		// emulator serves it
 		const bucketUrl = 'http://127.0.0.1:8787/cdn-cgi/local/r2/s3/local-bucket'
@@ -620,14 +619,13 @@ describe('storage configuration', () => {
 		mockGitHubRepository({ pull: true, push: false })
 		const response = await send(batchPath, downloadBody, patAuthHeader(), {
 			...env,
-			S3_BUCKET: undefined,
 			S3_BUCKET_URL: undefined,
-			S3_ENDPOINT: undefined,
 		})
 		expect(response.status).toBe(500)
 	})
 
 	it.each([
+		'',
 		'not a url',
 		'ftp://bucket.example.com',
 		'https://bucket.example.com/?versionId=1',
