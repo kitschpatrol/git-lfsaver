@@ -13,7 +13,9 @@ export default defineConfig({
 		 * strings from .env (see .template.env)
 		 */
 		env: {
-			/* Some clients might not set headers correctly... */
+			/* Reject requests whose Accept and Content-Type headers aren't the Git
+			 * LFS media type. The official client always sends it. Set to false to
+			 * accept clients that don't. */
 			ENFORCE_MIME: bindings.json(true),
 			/* Pre-signed URL expiry in seconds. Expiry gates when a transfer may
 			 * start, not how long it may run, and git-lfs re-requests a batch when

@@ -62,6 +62,22 @@ describe('routing', () => {
 		expect(response.status).toBe(406)
 	})
 
+	it('accepts other media types when ENFORCE_MIME is false', async () => {
+		const request = new Request<unknown, IncomingRequestCfProperties>(
+			'https://example.com/kitschpatrol/repo/objects/batch',
+			{
+				body: JSON.stringify(batchBody([{ oid: validOid, size: 1 }])),
+				headers: { 'Content-Type': 'application/json' },
+				method: 'POST',
+			},
+		)
+		const context = createExecutionContext()
+		const response = await worker.fetch(request, { ...env, ENFORCE_MIME: false }, context)
+		await waitOnExecutionContext(context)
+		// Past the header check, the request fails only for its missing credential
+		expect(response.status).toBe(401)
+	})
+
 	it('returns 404 for unknown paths', async () => {
 		const response = await post('/kitschpatrol/repo/objects/unknown', {})
 		expect(response.status).toBe(404)

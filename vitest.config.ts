@@ -16,7 +16,8 @@ export default defineConfig({
 			miniflare: {
 				bindings: {
 					// Pinned here so tests don't depend on the deployment's
-					// allowlist in cloudflare.config.ts
+					// choices in cloudflare.config.ts
+					ENFORCE_MIME: true,
 					GITHUB_ALLOWED_OWNERS: ['kitschpatrol'],
 					S3_BUCKET_URL: 'https://test-bucket.example.r2.cloudflarestorage.com',
 					S3_READ_KEY_ID: 'test-read-key',

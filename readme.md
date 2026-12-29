@@ -70,6 +70,7 @@ Do this once to host LFS files for as many repositories as you'd like. We'll ass
    - `GITHUB_ALLOWED_OWNERS`: array of GitHub users or orgs whose repositories may use the server. An empty array rejects everyone.
    - `domains`: your custom domain, e.g. `lfs.example.com`.
    - Optionally adjust `EXPIRY` (presigned URL lifetime in seconds) and `MAX_UPLOAD_FILE_SIZE` (bytes, capped by [R2's single-PUT limit](https://developers.cloudflare.com/r2/platform/limits/)).
+   - `ENFORCE_MIME` is `true` by default, so requests must send the Git LFS media type (`application/vnd.git-lfs+json`) in their `Accept` and `Content-Type` headers. The official client always does. Set it to `false` only if you use a client that doesn't.
 
 6. Provide the bucket URL and credentials as Worker secrets in a `.env`:
 
