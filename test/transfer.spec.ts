@@ -151,10 +151,15 @@ function mockGitHubRepository(
 	})
 }
 
-function mockGitHubError(status: number): void {
+type GitHubErrorOptions = { headers?: Record<string, string>; message?: string }
+
+function mockGitHubError(
+	status: number,
+	{ headers, message = 'GitHub error' }: GitHubErrorOptions = {},
+): void {
 	pendingMocks.push({
 		method: 'GET',
-		response: () => Response.json({ message: 'GitHub error' }, { status }),
+		response: () => Response.json({ message }, { headers, status }),
 		url: 'https://api.github.com/repos/kitschpatrol/repo',
 	})
 }
@@ -346,16 +351,58 @@ describe('permission matrix', () => {
 		expect(response.status).toBe(404)
 	})
 
-	it('returns 429 instead of 404 when GitHub refuses the lookup with 403', async () => {
-		mockGitHubError(403)
+	it('returns 403 when GitHub refuses the lookup for a reason other than a rate limit', async () => {
+		mockGitHubError(403, { headers: { 'X-RateLimit-Remaining': '4999' } })
+		const response = await postBatch('download', [{ oid: oidA, size: 8 }])
+		expect(response.status).toBe(403)
+	})
+
+	it.each<{ options: GitHubErrorOptions; reason: string }>([
+		{ options: { headers: { 'X-RateLimit-Remaining': '0' } }, reason: 'an exhausted quota' },
+		{ options: { headers: { 'Retry-After': '60' } }, reason: 'a Retry-After header' },
+		{
+			options: { message: 'You have exceeded a secondary rate limit.' },
+			reason: 'a secondary rate limit message',
+		},
+	])('returns 429 when GitHub sends 403 with $reason', async ({ options }) => {
+		mockGitHubError(403, options)
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }])
 		expect(response.status).toBe(429)
 	})
 
-	it('returns 429 when GitHub rate-limits the lookup with 429', async () => {
+	it('returns 429 without Retry-After when GitHub gives no delay', async () => {
 		mockGitHubError(429)
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }])
 		expect(response.status).toBe(429)
+		expect(response.headers.has('Retry-After')).toBe(false)
+	})
+
+	it("passes GitHub's Retry-After on to the client", async () => {
+		mockGitHubError(429, { headers: { 'Retry-After': '60' } })
+		const response = await postBatch('download', [{ oid: oidA, size: 8 }])
+		expect(response.status).toBe(429)
+		expect(response.headers.get('Retry-After')).toBe('60')
+	})
+
+	it.each([
+		{ mock: () => Response.json({}, { status: 503 }), reason: 'returns a server error' },
+		{ mock: () => Response.json({}), reason: 'returns something other than a repository' },
+		{
+			mock() {
+				throw new TypeError('Network connection lost.')
+			},
+			reason: 'cannot be reached',
+		},
+	])('returns 502 when GitHub $reason', async ({ mock }) => {
+		const logged = vi.spyOn(console, 'error').mockReturnValue()
+		pendingMocks.push({
+			method: 'GET',
+			response: mock,
+			url: 'https://api.github.com/repos/kitschpatrol/repo',
+		})
+		const response = await postBatch('download', [{ oid: oidA, size: 8 }])
+		expect(response.status).toBe(502)
+		expect(logged).toHaveBeenCalledOnce()
 	})
 })
 
@@ -758,6 +805,40 @@ describe('github actions oidc authentication', () => {
 		expect(response.status).toBe(401)
 	})
 
+	it.each([
+		{ mock: () => new Response(undefined, { status: 503 }), reason: 'return an error' },
+		{ mock: () => Response.json({ message: 'Not a key set' }), reason: 'are malformed' },
+		{
+			mock() {
+				throw new TypeError('Network connection lost.')
+			},
+			reason: 'cannot be reached',
+		},
+	])('returns 502 rather than blaming the token when the keys $reason', async ({ mock }) => {
+		const logged = vi.spyOn(console, 'error').mockReturnValue()
+		// The worker caches the keys per module instance, so test a fresh one
+		vi.resetModules()
+		const { default: freshWorker } = await import('../src/index')
+		const keysUrl = `${githubActionsIssuer}/.well-known/jwks`
+		pendingMocks.unshift({ method: 'GET', response: mock, url: keysUrl })
+
+		const request = new Request<unknown, IncomingRequestCfProperties>(
+			'https://example.com/kitschpatrol/repo/objects/batch',
+			{
+				body: JSON.stringify({ objects: [{ oid: oidA, size: 8 }], operation: 'download' }),
+				headers: {
+					Accept: mime,
+					'Content-Type': mime,
+					...oidcAuthHeader(await signOidcToken()),
+				},
+				method: 'POST',
+			},
+		)
+		const response = await freshWorker.fetch(request, env, createExecutionContext())
+		expect(response.status).toBe(502)
+		expect(logged).toHaveBeenCalledOnce()
+	})
+
 	it('rejects tokens missing a repository_id claim', async () => {
 		const token = await signOidcToken({ claims: { repository_id: undefined } })
 		const response = await postBatch('download', [{ oid: oidA, size: 8 }], oidcAuthHeader(token))
@@ -1098,6 +1179,14 @@ describe('anonymous public repo downloads', () => {
 		const response = await postAnonymous('anon-limited', 'download')
 		expect(response.status).toBe(401)
 		expect(response.headers.get('LFS-Authenticate')).toBe('Basic realm="Git LFS"')
+	})
+
+	it('returns 502 instead of prompting for credentials when GitHub fails', async () => {
+		vi.spyOn(console, 'error').mockReturnValue()
+		mockPublicRepositoryError('anon-unavailable', 503)
+		const response = await postAnonymous('anon-unavailable', 'download')
+		expect(response.status).toBe(502)
+		expect(response.headers.has('LFS-Authenticate')).toBe(false)
 	})
 
 	it('rejects anonymous downloads from a repo transferred out of the allowlist', async () => {

@@ -2,7 +2,7 @@
 
 import type { JWTPayload } from 'jose'
 import { AwsClient } from 'aws4fetch'
-import { createRemoteJWKSet, decodeJwt, importJWK, jwtVerify } from 'jose'
+import { createRemoteJWKSet, decodeJwt, errors, importJWK, jwtVerify } from 'jose'
 import * as z from 'zod'
 import type {
 	GitLfsBatchResponse,
@@ -30,9 +30,11 @@ type GitHubRepositoryInfo = z.infer<typeof gitHubRepositorySchema>
 
 type GitHubRepositoryResult =
 	| { repoInfo: GitHubRepositoryInfo; type: 'found' }
+	| { retryAfter: string | undefined; type: 'rate-limited' }
+	| { type: 'forbidden' }
 	| { type: 'not-found' }
-	| { type: 'rate-limited' }
 	| { type: 'unauthorized' }
+	| { type: 'unavailable' }
 
 type AuthorizationResult = { errorResponse: Response } | { storagePrefix: string }
 
@@ -534,37 +536,8 @@ async function authorizeRequest(
 	}
 
 	const repositoryResult = await getGitHubRepositoryInfo(owner, repo, credential)
-	if (repositoryResult.type === 'unauthorized') {
-		return {
-			errorResponse: lfsErrorResponse(
-				'GitHub rejected the provided credentials.',
-				requestId,
-				401,
-				unauthorizedHeaders,
-			),
-		}
-	}
-
-	// GitHub sends 403 for rate limits and policy blocks alike, so this can't
-	// claim the repo doesn't exist — distinguish it from the 404 below
-	if (repositoryResult.type === 'rate-limited') {
-		return {
-			errorResponse: lfsErrorResponse(
-				`GitHub rate-limited or refused the lookup of "${owner}/${repo}". Try again later; if this persists, check your token's access restrictions (e.g. SAML SSO authorization).`,
-				requestId,
-				429,
-			),
-		}
-	}
-
 	if (repositoryResult.type !== 'found') {
-		return {
-			errorResponse: lfsErrorResponse(
-				`No GitHub repository found for "${owner}/${repo}".`,
-				requestId,
-				404,
-			),
-		}
+		return { errorResponse: gitHubFailureResponse(repositoryResult, owner, repo, requestId) }
 	}
 
 	const ownerResponse = resolvedOwnerForbiddenResponse(repositoryResult.repoInfo, env, requestId)
@@ -642,6 +615,11 @@ async function authorizeAnonymousDownload(
 		}
 	}
 
+	// Credentials wouldn't help, so don't prompt for them
+	if (repositoryResult.type === 'unavailable') {
+		return { errorResponse: gitHubUnavailableResponse(requestId) }
+	}
+
 	if (repositoryResult.type !== 'found') {
 		return {
 			errorResponse: lfsErrorResponse(
@@ -661,6 +639,64 @@ async function authorizeAnonymousDownload(
 	const storagePrefix = `${githubStoragePrefix}/${repositoryResult.repoInfo.id}`
 	setCachedAuthorization(cacheKey, { permissions: { pull: true, push: false }, storagePrefix })
 	return { storagePrefix }
+}
+
+function gitHubFailureResponse(
+	failure: Exclude<GitHubRepositoryResult, { type: 'found' }>,
+	owner: string,
+	repository: string,
+	requestId: string,
+): Response {
+	switch (failure.type) {
+		case 'forbidden': {
+			// Retrying can't fix a policy block, and the repo may well exist, so
+			// this is neither a 429 nor a 404
+			return lfsErrorResponse(
+				`GitHub refused the lookup of "${owner}/${repository}". Check your token's access restrictions (e.g. SAML SSO authorization).`,
+				requestId,
+				403,
+			)
+		}
+
+		case 'not-found': {
+			return lfsErrorResponse(
+				`No GitHub repository found for "${owner}/${repository}".`,
+				requestId,
+				404,
+			)
+		}
+
+		case 'rate-limited': {
+			// The client waits and retries on 429, honoring Retry-After
+			return lfsErrorResponse(
+				`GitHub rate-limited the lookup of "${owner}/${repository}". Try again later.`,
+				requestId,
+				429,
+				failure.retryAfter === undefined ? {} : { 'Retry-After': failure.retryAfter },
+			)
+		}
+
+		case 'unauthorized': {
+			return lfsErrorResponse(
+				'GitHub rejected the provided credentials.',
+				requestId,
+				401,
+				unauthorizedHeaders,
+			)
+		}
+
+		case 'unavailable': {
+			return gitHubUnavailableResponse(requestId)
+		}
+	}
+}
+
+function gitHubUnavailableResponse(requestId: string): Response {
+	return lfsErrorResponse(
+		'Could not reach GitHub to check access to the repository. Try again later.',
+		requestId,
+		502,
+	)
 }
 
 function operationForbiddenResponse(
@@ -699,7 +735,12 @@ async function authorizeGitHubActionsToken(
 			issuer: githubActionsIssuer,
 		})
 		payload = result.payload
-	} catch {
+	} catch (error) {
+		if (isKeyFetchError(error)) {
+			console.error('Could not fetch the GitHub Actions OIDC keys:', error)
+			return { errorResponse: gitHubUnavailableResponse(requestId) }
+		}
+
 		return {
 			errorResponse: lfsErrorResponse(
 				`GitHub Actions OIDC token verification failed. Request the token with audience "${audience}".`,
@@ -884,6 +925,18 @@ async function authorizeSelfIssuedToken(
 	return { storagePrefix: `self/${claims.repo.toLowerCase()}` }
 }
 
+/**
+ * Tells a failure to fetch the signing keys apart from an invalid token. Jose
+ * passes on whatever `fetch` rejected with, and otherwise reports a timeout, an
+ * invalid key set, or its generic error for a bad HTTP response.
+ */
+function isKeyFetchError(error: unknown): boolean {
+	return (
+		!(error instanceof errors.JOSEError) ||
+		['ERR_JOSE_GENERIC', 'ERR_JWKS_INVALID', 'ERR_JWKS_TIMEOUT'].includes(error.code)
+	)
+}
+
 function getUnverifiedIssuer(token: string): string | undefined {
 	try {
 		return decodeJwt(token).iss
@@ -973,16 +1026,47 @@ async function getGitHubRepositoryInfo(
 			return { type: 'unauthorized' }
 		}
 
-		if (response.status === 403 || response.status === 429) {
-			return { type: 'rate-limited' }
+		if (await isGitHubRateLimit(response)) {
+			return { retryAfter: response.headers.get('Retry-After') ?? undefined, type: 'rate-limited' }
+		}
+
+		if (response.status === 403) {
+			return { type: 'forbidden' }
+		}
+
+		if (response.status >= 500) {
+			console.error(`GitHub returned HTTP ${response.status} for "${owner}/${repository}".`)
+			return { type: 'unavailable' }
 		}
 
 		return response.ok
 			? { repoInfo: gitHubRepositorySchema.parse(await response.json()), type: 'found' }
 			: { type: 'not-found' }
-	} catch {
-		return { type: 'not-found' }
+	} catch (error) {
+		// The request never completed, or the response wasn't a repository
+		console.error(`GitHub lookup failed for "${owner}/${repository}":`, error)
+		return { type: 'unavailable' }
 	}
+}
+
+/**
+ * GitHub sends 403 for policy blocks as well as rate limits. A rate limit has
+ * an exhausted quota or a Retry-After header, except that a secondary limit may
+ * only be named in the message.
+ *
+ * https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit
+ */
+async function isGitHubRateLimit(response: Response): Promise<boolean> {
+	if (response.status !== 403) {
+		return response.status === 429
+	}
+
+	const message = await response.text()
+	return (
+		response.headers.has('Retry-After') ||
+		response.headers.get('X-RateLimit-Remaining') === '0' ||
+		message.toLowerCase().includes('rate limit')
+	)
 }
 
 const s3KeySecretNames = [
