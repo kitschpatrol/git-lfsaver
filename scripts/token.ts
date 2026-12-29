@@ -146,6 +146,16 @@ async function generateKey(): Promise<void> {
 	console.log(`  SELF_ISSUED_TOKEN_PUBLIC_KEY: bindings.text('${publicJwk.x}'),`)
 }
 
+/**
+ * The worker compares a token's audience with the `host` of the request URL, so
+ * only a value in exactly that form can ever match: lowercase, with no scheme
+ * or path, and with a port only when it isn't the default.
+ */
+function isUrlHost(host: string): boolean {
+	const url = `https://${host}`
+	return URL.canParse(url) && new URL(url).host === host
+}
+
 async function mint(mintArguments: string[]): Promise<void> {
 	const { values } = parseArgs({
 		args: mintArguments,
@@ -183,9 +193,9 @@ async function mint(mintArguments: string[]): Promise<void> {
 		)
 	}
 
-	if (host === undefined || host.length === 0) {
+	if (host === undefined || !isUrlHost(host)) {
 		fail(
-			'Pass --host as the LFS server hostname, e.g. "lfs.example.com". It becomes the token audience and must match exactly.',
+			'Pass --host as the lowercase LFS server hostname, without "https://" or a path, e.g. "lfs.example.com". It becomes the token audience and must match exactly.',
 		)
 	}
 
@@ -225,7 +235,14 @@ async function mint(mintArguments: string[]): Promise<void> {
 		.setIssuer(selfIssuedTokenIssuer)
 		.setAudience(host)
 		.setIssuedAt()
-		.setExpirationTime(expiry)
+
+	try {
+		jwt = jwt.setExpirationTime(expiry)
+	} catch {
+		fail(
+			`Could not understand --expiry "${expiry}". Pass a duration such as "12h", "90d", or "1y".`,
+		)
+	}
 
 	if (subject !== undefined) {
 		jwt = jwt.setSubject(subject)
