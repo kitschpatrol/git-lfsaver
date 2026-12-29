@@ -1,8 +1,6 @@
 /* eslint-disable ts/naming-convention */
 
-import type { RestEndpointMethodTypes } from '@octokit/rest'
 import type { JWTPayload } from 'jose'
-import { Octokit } from '@octokit/rest'
 import { AwsClient } from 'aws4fetch'
 import { createRemoteJWKSet, decodeJwt, importJWK, jwtVerify } from 'jose'
 import * as z from 'zod'
@@ -19,7 +17,16 @@ import {
 } from './self-issued'
 import versionInfo from './version.json'
 
-type GitHubRepositoryInfo = RestEndpointMethodTypes['repos']['get']['response']['data']
+// The fields used from https://docs.github.com/en/rest/repos/repos#get-a-repository
+const gitHubRepositorySchema = z.object({
+	full_name: z.string(),
+	id: z.number().int().positive(),
+	owner: z.object({ login: z.string() }),
+	// Absent from unauthenticated responses
+	permissions: z.object({ pull: z.boolean(), push: z.boolean() }).optional(),
+})
+
+type GitHubRepositoryInfo = z.infer<typeof gitHubRepositorySchema>
 
 type GitHubRepositoryResult =
 	| { repoInfo: GitHubRepositoryInfo; type: 'found' }
@@ -945,25 +952,35 @@ async function getGitHubRepositoryInfo(
 	repository: string,
 	personalAccessToken: string | undefined,
 ): Promise<GitHubRepositoryResult> {
+	const headers: Record<string, string> = {
+		Accept: 'application/vnd.github+json',
+		// GitHub rejects requests without one
+		'User-Agent': 'git-lfsaver',
+	}
+	if (personalAccessToken !== undefined) {
+		headers.Authorization = `Bearer ${personalAccessToken}`
+	}
+
 	try {
-		const octokit = new Octokit({
-			auth: personalAccessToken,
-		})
-		const { data } = await octokit.repos.get({ owner, repo: repository })
-		return { repoInfo: data, type: 'found' }
-	} catch (error) {
+		const response = await fetch(
+			`https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`,
+			{ headers },
+		)
+
 		// Distinguish bad credentials from missing/inaccessible repos so clients
 		// get a credential prompt rather than a misleading 404
-		if (typeof error === 'object' && error !== null && 'status' in error) {
-			if (error.status === 401) {
-				return { type: 'unauthorized' }
-			}
-
-			if (error.status === 403 || error.status === 429) {
-				return { type: 'rate-limited' }
-			}
+		if (response.status === 401) {
+			return { type: 'unauthorized' }
 		}
 
+		if (response.status === 403 || response.status === 429) {
+			return { type: 'rate-limited' }
+		}
+
+		return response.ok
+			? { repoInfo: gitHubRepositorySchema.parse(await response.json()), type: 'found' }
+			: { type: 'not-found' }
+	} catch {
 		return { type: 'not-found' }
 	}
 }
