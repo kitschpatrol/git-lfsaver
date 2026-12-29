@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschpatrol/chagent).
 
-## [Unreleased]
+## [2.0.0] - 2026-12-28
 
 ### Changed
 
@@ -43,6 +43,9 @@ Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschp
 - Type-check the unit tests during `pnpm run lint` and resolve errors involving the generated Worker types.
 - Update pnpm to 12.31.0, Wrangler, the Cloudflare Vitest plugin, and chagent. Move the ESLint 10 peer dependency exception for `eslint-plugin-jsx-a11y` to a pnpm override.
 - Update the GitHub Actions used for Node.js setup, release notes, repository metadata synchronization, and dependency updates.
+- Extend transfer tests to verify that an empty `S3_BUCKET_URL` returns an LFS `500` naming the setting.
+- Remove obsolete `worker-configuration.d.ts` exclusions from ESLint, Prettier, and CSpell. Configure Knip to ignore `wrangler`, which the end-to-end tests invoke by path.
+- Remove the pnpm minimum release age exception for `@kitschpatrol/chagent@0.9.0`.
 
 ## [1.1.0] - 2026-12-02
 
@@ -144,4 +147,4 @@ Entries are drafted with LLM assistance via [Chagent](https://github.com/kitschp
 [1.0.2]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.1...v1.0.2
 [1.0.3]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.2...v1.0.3
 [1.1.0]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.0.3...v1.1.0
-[Unreleased]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.1.0...HEAD
+[2.0.0]: https://github.com/kitschpatrol/git-lfsaver/compare/v1.1.0...v2.0.0
