@@ -204,6 +204,9 @@ importers:
       '@kitschpatrol/chagent':
         specifier: ^0.11.0
         version: 0.11.0(bumpp@12.3.0)
+      '@kitschpatrol/mtow':
+        specifier: ^1.0.0
+        version: 1.0.0
       '@kitschpatrol/shared-config':
         specifier: ^8.15.0
         version: 8.15.0(@pnpm/logger@1100.0.0)(@types/estree@1.0.11)(@types/node@26.6.12)(@types/unist@3.0.3)(@typescript-eslint/utils@8.77.0(eslint@10.17.0(jiti@2.7.0)(supports-color@10.2.2))(supports-color@10.2.2)(typescript@6.0.3))(jiti@2.7.0)(mdast-util-from-markdown@2.1.0(supports-color@10.2.2))(mdast-util-mdx@3.0.0(supports-color@10.2.2))(micromark-util-types@2.0.3)(postcss-html@2.0.1(postcss@8.5.35))(remark-parse@11.0.0(supports-color@10.2.2))(stylelint-order@9.0.0(stylelint@18.3.0))(supports-color@10.2.2)(svelte@5.63.0(@typescript-eslint/types@8.77.0))(typescript@6.0.3)(vitest@5.1.2(@types/node@26.6.12)(vite@8.4.6(@types/node@26.6.12)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)))
@@ -1294,6 +1297,11 @@ packages:
 
   '@kitschpatrol/mdat-config@8.15.0':
     resolution: {integrity: sha512-pnUexc/Ru0D5aV2Tz7pivjUKMGHt3gIoYe2HcrD0Kn9u+Bs40zZL34E/B5DW/mazzXOI8hrtd4kS5aKqdUc2dA==}
+    engines: {node: ^24.16.0 || >=26.3.0}
+    hasBin: true
+
+  '@kitschpatrol/mtow@1.0.0':
+    resolution: {integrity: sha512-aA7nRKJlI8wwXujI+p8ZP8YiR+XeOnFPK8ryPh8jHlbT+SfqbpPxFrBDhNiI/K44ACqo3p4Cw4HQaJS1qK8A0A==}
     engines: {node: ^24.16.0 || >=26.3.0}
     hasBin: true
 
@@ -7449,6 +7457,14 @@ snapshots:
       - electron
       - supports-color
       - typescript
+
+  '@kitschpatrol/mtow@1.0.0':
+    dependencies:
+      ignore: 7.0.18
+      lognow: 0.9.1
+      yargs: 18.2.1
+    transitivePeerDependencies:
+      - electron
 
   '@kitschpatrol/node-inspect-extracted@3.3.6-fork.1': {}
 

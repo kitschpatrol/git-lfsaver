@@ -28,9 +28,9 @@
 	"type": "module",
 	"scripts": {
 		"audit": "node scripts/audit.ts",
-		"build": "metascope --template versionJson > ./src/version.json && cf workers types",
+		"build": "metascope --template versionJson > ./src/version.json && cf workers types && cf build && mtow --tier paid",
 		"clean-deep": "shx rm -f pnpm-lock.yaml && git clean -fdX -e \"!.env\" -e \"!.env.*\" -e \"!token-signing-key.json\"",
-		"deploy": "pnpm run build && cf deploy --secrets-file .env",
+		"deploy": "pnpm run build && cf deploy --prebuilt --secrets-file .env",
 		"dev": "cf dev",
 		"fix": "pnpm build && ksc fix --skip repo",
 		"init": "op inject -i .template.env -o .env",
@@ -49,6 +49,7 @@
 	"devDependencies": {
 		"@cloudflare/vitest-plugin": "^1.13.2",
 		"@kitschpatrol/chagent": "^0.11.0",
+		"@kitschpatrol/mtow": "^1.0.0",
 		"@kitschpatrol/shared-config": "^8.15.0",
 		"bumpp": "^12.3.0",
 		"cf": "^1.4.0",
