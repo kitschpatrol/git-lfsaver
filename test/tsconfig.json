@@ -1,9 +1,11 @@
 {
 	"extends": "../tsconfig.json",
 	"compilerOptions": {
+		// Without "DOM", whose Request type conflicts with the Workers runtime's
 		"lib": ["ES2025"],
 		"types": ["@cloudflare/vitest-plugin/types"]
 	},
 	"include": ["./**/*.ts", "../.cloudflare/types"],
+	// The end-to-end tests run in Node and are covered by the root config
 	"exclude": ["e2e"]
 }

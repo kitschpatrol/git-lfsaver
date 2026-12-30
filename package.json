@@ -50,7 +50,7 @@
 		"@cloudflare/vitest-plugin": "^1.13.2",
 		"@kitschpatrol/chagent": "^0.11.0",
 		"@kitschpatrol/mtow": "^1.0.0",
-		"@kitschpatrol/shared-config": "^8.15.0",
+		"@kitschpatrol/shared-config": "^8.16.0",
 		"bumpp": "^12.3.0",
 		"cf": "^1.4.0",
 		"metascope": "^0.15.1",

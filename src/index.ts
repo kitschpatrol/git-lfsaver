@@ -801,8 +801,8 @@ async function authorizeSelfIssuedToken(
 	operation: 'download' | 'upload',
 	requestId: string,
 ): Promise<AuthorizationResult> {
-	const publicKey = env.SELF_ISSUED_TOKEN_PUBLIC_KEY
-	// eslint-disable-next-line ts/no-unnecessary-condition -- The generated type narrows to the deployment's literal value
+	// The generated type narrows to the deployment's literal value
+	const publicKey: string = env.SELF_ISSUED_TOKEN_PUBLIC_KEY
 	if (publicKey === '') {
 		return {
 			errorResponse: lfsErrorResponse(

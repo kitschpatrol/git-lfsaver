@@ -376,7 +376,7 @@ The live mode reads `S3_BUCKET_URL` and the four key secrets from the environmen
 
 ## Acknowledgments
 
-Cloudflare workers approach inspired by [git-fs-s3-proxy](https://github.com/twilligon/git-lfs-s3-proxy).
+Cloudflare workers approach inspired by [git-lfs-s3-proxy](https://github.com/twilligon/git-lfs-s3-proxy).
 
 GitHub authentication strategy inspired by [Alan Edwardes'](https://alanedwardes.com/) [Estranged.Lfs](https://github.com/alanedwardes/Estranged.Lfs)
 
