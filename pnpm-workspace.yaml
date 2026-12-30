@@ -1,6 +1,9 @@
 allowBuilds:
   esbuild: true
   workerd: true
+minimumReleaseAgeExclude:
+  - lognow@0.9.1
+  - metascope@0.15.1
 overrides:
   # Remove once the installed version declares ESLint 10 support.
   # https://github.com/jsx-eslint/eslint-plugin-jsx-a11y/issues/1075
